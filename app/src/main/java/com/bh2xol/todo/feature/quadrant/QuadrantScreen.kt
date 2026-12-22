@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,9 +45,11 @@ import com.bh2xol.todo.core.model.TimeConstraintValidator
 import com.bh2xol.todo.core.model.TodoItem
 import com.bh2xol.todo.core.theme.LocalIsDarkTheme
 import com.bh2xol.todo.core.theme.LocalTodoThemePack
+import com.bh2xol.todo.core.ui.AppDropdownMenu
 import com.bh2xol.todo.core.ui.AppPageHeader
 import com.bh2xol.todo.core.ui.AppSoftBadge
 import com.bh2xol.todo.core.ui.AppSpacing
+import com.bh2xol.todo.core.ui.cardSurfaceColor
 import com.bh2xol.todo.feature.rail.PriorityFlagIcon
 
 /**
@@ -92,7 +93,12 @@ fun QuadrantScreen(
             .fillMaxSize()
             .padding(pagePad),
     ) {
-        AppPageHeader(title = tr("quadrant.title", "四象限"))
+        if (!isCompactPhone) {
+            AppPageHeader(
+                title = tr("quadrant.title", "四象限"),
+                hideTitleOnCompactPhone = true,
+            )
+        }
 
         if (isCompactPhone) {
             LazyColumn(
@@ -263,7 +269,7 @@ private fun QuadrantBox(
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = cardSurfaceColor(),
         border = BorderStroke(1.dp, accent.copy(alpha = borderAlpha)),
     ) {
         Column(
@@ -346,11 +352,13 @@ private fun QuadrantItemRow(
     val q3Label = tr("quadrant.q3", "紧急不重要")
     val q4Label = tr("quadrant.q4", "不紧急不重要")
 
+    val rowAlpha = 0.72f * LocalTodoThemePack.current.tokens.cardOpacity.coerceIn(0.4f, 1f)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = rowAlpha))
             .clickable(onClick = onOpenItem)
             .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -386,7 +394,7 @@ private fun QuadrantItemRow(
                     modifier = Modifier.size(18.dp),
                 )
             }
-            DropdownMenu(
+            AppDropdownMenu(
                 expanded = showMoveMenu,
                 onDismissRequest = { showMoveMenu = false },
             ) {

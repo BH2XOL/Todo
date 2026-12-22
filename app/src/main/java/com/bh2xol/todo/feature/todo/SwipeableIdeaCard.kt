@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
@@ -47,13 +48,17 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.bh2xol.todo.core.i18n.LocalI18n
 import com.bh2xol.todo.core.i18n.tr
 import com.bh2xol.todo.core.model.TaskStatus
 import com.bh2xol.todo.core.model.TodoItem
 import com.bh2xol.todo.core.theme.LocalTodoThemePack
+import com.bh2xol.todo.core.theme.accessibleAccentColor
 import com.bh2xol.todo.core.ui.AppSoftBadge
 import com.bh2xol.todo.core.ui.AppSpacing
 import com.bh2xol.todo.core.ui.AppTimeFormatter
+import com.bh2xol.todo.core.ui.LocalIsCompactPhone
+import com.bh2xol.todo.core.ui.cardSurfaceColor
 import com.bh2xol.todo.feature.rail.MoveFolderArrowIcon
 import com.bh2xol.todo.feature.rail.PriorityFlagIcon
 import kotlin.math.roundToInt
@@ -97,10 +102,23 @@ fun SwipeableIdeaCard(
         label = "swipeCardOffset",
     )
 
+    val isCompactPhone = LocalIsCompactPhone.current
     val cardOpacity = LocalTodoThemePack.current.tokens.cardOpacity.coerceIn(0.4f, 1f)
-    val cardAlpha = if (dimCompleted && item.status.isDoneOrAbandoned) 0.55f else 1f
+    val isDone = item.status.isDoneOrAbandoned
+    val isEnglish = LocalI18n.current.pack?.locale?.startsWith("en", ignoreCase = true) == true
+    val cardAlpha = if (dimCompleted && isDone) 0.55f else 1f
     val completeGreen = Color(0xFF16A34A)
+    val itemAccent = accessibleAccentColor(item.colorHex)
     val completeLabel = tr("action.complete", "完成")
+    val uncompleteLabel = if (item.status == TaskStatus.ABANDONED) {
+        tr("action.restart", "恢复待办")
+    } else {
+        tr("todo.uncomplete", if (isEnglish) "Undo complete" else "取消完成")
+    }
+    val swipeRevealBg = if (isDone) MaterialTheme.colorScheme.secondary else completeGreen
+    val swipeRevealFg = if (isDone) MaterialTheme.colorScheme.onSecondary else Color.White
+    val swipeRevealIcon = if (isDone) Icons.AutoMirrored.Filled.Undo else Icons.Default.Check
+    val swipeRevealLabel = if (isDone) uncompleteLabel else completeLabel
     val pinLabel = tr("action.pin", "置顶")
     val abandonedLabel = tr("todo.abandoned", "已放弃")
     val setDateLabel = tr("action.set_date", "日期")
@@ -111,12 +129,12 @@ fun SwipeableIdeaCard(
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.medium),
     ) {
-        // Right-swipe completion background
+        // Right-swipe completion / undo-completion background
         if (animatedOffsetX > 0.5f) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(completeGreen)
+                    .background(swipeRevealBg)
                     .padding(horizontal = AppSpacing.lg),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -125,15 +143,15 @@ fun SwipeableIdeaCard(
                     horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = completeLabel,
-                        tint = Color.White,
+                        imageVector = swipeRevealIcon,
+                        contentDescription = swipeRevealLabel,
+                        tint = swipeRevealFg,
                         modifier = Modifier.size(20.dp),
                     )
                     Text(
-                        text = completeLabel,
+                        text = swipeRevealLabel,
                         style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
+                        color = swipeRevealFg,
                         fontWeight = FontWeight.Medium,
                     )
                 }
@@ -145,7 +163,7 @@ fun SwipeableIdeaCard(
             Row(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .background(cardSurfaceColor(baseColor = MaterialTheme.colorScheme.surfaceContainer))
                     .padding(end = AppSpacing.sm),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
@@ -191,9 +209,9 @@ fun SwipeableIdeaCard(
         }
 
         val containerColor = if (selected) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+            MaterialTheme.colorScheme.primary.copy(alpha = (0.10f * cardOpacity).coerceAtLeast(0.06f))
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = cardOpacity)
+            cardSurfaceColor()
         }
 
         Surface(
@@ -236,17 +254,20 @@ fun SwipeableIdeaCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = AppSpacing.lg, vertical = 13.dp),
+                    .padding(
+                        horizontal = if (isCompactPhone) AppSpacing.md else AppSpacing.lg,
+                        vertical = if (isCompactPhone) 11.dp else 13.dp,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CircularTaskCheck(
                     checked = item.status.isDoneOrAbandoned,
-                    accentColor = Color(item.colorHex),
+                    accentColor = itemAccent,
                     completedColor = completeGreen,
                     onClick = onCompleteGreen,
                 )
 
-                Spacer(Modifier.width(AppSpacing.md))
+                Spacer(Modifier.width(if (isCompactPhone) AppSpacing.sm else AppSpacing.md))
 
                 Column(
                     modifier = Modifier.weight(1f),

@@ -1,14 +1,19 @@
 package com.bh2xol.todo.core.theme
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.BitmapFactory
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -18,15 +23,19 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import java.io.File
 import java.io.InputStream
 
@@ -38,6 +47,38 @@ enum class DarkModePreference {
 
 val LocalTodoThemePack = staticCompositionLocalOf { ThemePack.Default }
 val LocalIsDarkTheme = staticCompositionLocalOf { false }
+val LocalTodoCardOpacity = staticCompositionLocalOf { 1f }
+
+@Composable
+fun accessibleAccentColor(
+    colorLong: Long,
+    isDark: Boolean = LocalIsDarkTheme.current,
+    surfaceColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    minContrast: Double = 4.5,
+): Color {
+    val surfaceArgb = surfaceColor.copy(alpha = 1f).toArgb().toLong() and 0xFFFFFFFFL
+    return Color(
+        ThemeContrast.accessibleAccentArgb(
+            colorLong = colorLong,
+            isDark = isDark,
+            darkSurfaceArgb = surfaceArgb,
+            minContrast = minContrast,
+        )
+    )
+}
+
+fun Long.toAccessibleAccentColor(
+    isDark: Boolean,
+    darkSurfaceArgb: Long = ThemePack.DefaultDarkPalette.card,
+    minContrast: Double = 4.5,
+): Color = Color(
+    ThemeContrast.accessibleAccentArgb(
+        colorLong = this,
+        isDark = isDark,
+        darkSurfaceArgb = darkSurfaceArgb,
+        minContrast = minContrast,
+    )
+)
 
 class ThemeStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("todo_theme_prefs", Context.MODE_PRIVATE)
@@ -67,6 +108,95 @@ class ThemeStore(private val context: Context) {
     }
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+fun ThemePalette.toColorScheme(isDark: Boolean): ColorScheme {
+    val t = ThemeContrast.resolveColorTokens(this, isDark)
+    return if (isDark) {
+        darkColorScheme(
+            primary = Color(t.primary),
+            onPrimary = Color(t.onPrimary),
+            primaryContainer = Color(t.primaryContainer),
+            onPrimaryContainer = Color(t.onPrimaryContainer),
+            inversePrimary = Color(t.inversePrimary),
+            secondary = Color(t.secondary),
+            onSecondary = Color(t.onSecondary),
+            secondaryContainer = Color(t.secondaryContainer),
+            onSecondaryContainer = Color(t.onSecondaryContainer),
+            tertiary = Color(t.tertiary),
+            onTertiary = Color(t.onTertiary),
+            tertiaryContainer = Color(t.tertiaryContainer),
+            onTertiaryContainer = Color(t.onTertiaryContainer),
+            background = Color(t.background),
+            onBackground = Color(t.onBackground),
+            surface = Color(t.surface),
+            onSurface = Color(t.onSurface),
+            surfaceVariant = Color(t.surfaceVariant),
+            onSurfaceVariant = Color(t.onSurfaceVariant),
+            surfaceTint = Color.Transparent,
+            inverseSurface = Color(t.inverseSurface),
+            inverseOnSurface = Color(t.inverseOnSurface),
+            error = Color(t.error),
+            onError = Color(t.onError),
+            errorContainer = Color(t.errorContainer),
+            onErrorContainer = Color(t.onErrorContainer),
+            outline = Color(t.outline),
+            outlineVariant = Color(t.outlineVariant),
+            scrim = Color(t.scrim),
+            surfaceBright = Color(t.surfaceBright),
+            surfaceDim = Color(t.surfaceDim),
+            surfaceContainer = Color(t.surfaceContainer),
+            surfaceContainerHigh = Color(t.surfaceContainerHigh),
+            surfaceContainerHighest = Color(t.surfaceContainerHighest),
+            surfaceContainerLow = Color(t.surfaceContainerLow),
+            surfaceContainerLowest = Color(t.surfaceContainerLowest),
+        )
+    } else {
+        lightColorScheme(
+            primary = Color(t.primary),
+            onPrimary = Color(t.onPrimary),
+            primaryContainer = Color(t.primaryContainer),
+            onPrimaryContainer = Color(t.onPrimaryContainer),
+            inversePrimary = Color(t.inversePrimary),
+            secondary = Color(t.secondary),
+            onSecondary = Color(t.onSecondary),
+            secondaryContainer = Color(t.secondaryContainer),
+            onSecondaryContainer = Color(t.onSecondaryContainer),
+            tertiary = Color(t.tertiary),
+            onTertiary = Color(t.onTertiary),
+            tertiaryContainer = Color(t.tertiaryContainer),
+            onTertiaryContainer = Color(t.onTertiaryContainer),
+            background = Color(t.background),
+            onBackground = Color(t.onBackground),
+            surface = Color(t.surface),
+            onSurface = Color(t.onSurface),
+            surfaceVariant = Color(t.surfaceVariant),
+            onSurfaceVariant = Color(t.onSurfaceVariant),
+            surfaceTint = Color.Transparent,
+            inverseSurface = Color(t.inverseSurface),
+            inverseOnSurface = Color(t.inverseOnSurface),
+            error = Color(t.error),
+            onError = Color(t.onError),
+            errorContainer = Color(t.errorContainer),
+            onErrorContainer = Color(t.onErrorContainer),
+            outline = Color(t.outline),
+            outlineVariant = Color(t.outlineVariant),
+            scrim = Color(t.scrim),
+            surfaceBright = Color(t.surfaceBright),
+            surfaceDim = Color(t.surfaceDim),
+            surfaceContainer = Color(t.surfaceContainer),
+            surfaceContainerHigh = Color(t.surfaceContainerHigh),
+            surfaceContainerHighest = Color(t.surfaceContainerHighest),
+            surfaceContainerLow = Color(t.surfaceContainerLow),
+            surfaceContainerLowest = Color(t.surfaceContainerLowest),
+        )
+    }
+}
+
 @Composable
 fun TodoAppTheme(
     themePack: ThemePack = ThemePack.Default,
@@ -82,39 +212,30 @@ fun TodoAppTheme(
 
     val colorScheme = if (useDynamicColor && themePack.id == ThemePack.Default.id && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val ctx = LocalContext.current
-        if (isDark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+        (if (isDark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx))
+            .copy(surfaceTint = Color.Transparent)
     } else {
-        val p = if (isDark) themePack.dark else themePack.light
-        if (isDark) {
-            darkColorScheme(
-                primary = Color(p.primary),
-                onPrimary = Color(p.onPrimary),
-                background = Color(p.surface),
-                surface = Color(p.surface),
-                surfaceContainer = Color(p.surfaceContainer),
-                surfaceContainerLow = Color(p.card),
-                surfaceContainerHighest = Color(p.surfaceContainer),
-                onBackground = Color(p.onSurface),
-                onSurface = Color(p.onSurface),
-                onSurfaceVariant = Color(p.mutedText),
-                outline = Color(p.outline),
-                outlineVariant = Color(p.outline),
-            )
-        } else {
-            lightColorScheme(
-                primary = Color(p.primary),
-                onPrimary = Color(p.onPrimary),
-                background = Color(p.surface),
-                surface = Color(p.surface),
-                surfaceContainer = Color(p.surfaceContainer),
-                surfaceContainerLow = Color(p.card),
-                surfaceContainerHighest = Color(p.surfaceContainer),
-                onBackground = Color(p.onSurface),
-                onSurface = Color(p.onSurface),
-                onSurfaceVariant = Color(p.mutedText),
-                outline = Color(p.outline),
-                outlineVariant = Color(p.outline),
-            )
+        val palette = if (isDark) themePack.dark else themePack.light
+        palette.toColorScheme(isDark = isDark)
+    }
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        val bgArgb = colorScheme.background.toArgb()
+        SideEffect {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                view.isForceDarkAllowed = false
+            }
+            view.context.findActivity()?.window?.let { window ->
+                window.setBackgroundDrawable(ColorDrawable(bgArgb))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.decorView.isForceDarkAllowed = false
+                }
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !isDark
+                    isAppearanceLightNavigationBars = !isDark
+                }
+            }
         }
     }
 
@@ -141,9 +262,12 @@ fun TodoAppTheme(
         labelSmall = base.labelSmall.copy(fontSize = base.labelSmall.fontSize * scale),
     )
 
+    val cardOpacity = themePack.tokens.cardOpacity.coerceIn(0.4f, 1f)
+
     CompositionLocalProvider(
         LocalTodoThemePack provides themePack,
         LocalIsDarkTheme provides isDark,
+        LocalTodoCardOpacity provides cardOpacity,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
@@ -174,7 +298,11 @@ fun ThemeBackgroundContainer(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
         if (bitmap != null) {
             val blurMod = if (pack.tokens.backgroundBlurDp > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Modifier.blur(pack.tokens.backgroundBlurDp.dp)

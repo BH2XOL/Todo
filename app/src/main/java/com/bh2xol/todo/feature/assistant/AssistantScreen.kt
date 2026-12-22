@@ -77,6 +77,8 @@ import com.bh2xol.todo.core.ui.AppSectionCard
 import com.bh2xol.todo.core.ui.AppSettingRow
 import com.bh2xol.todo.core.ui.AppSoftBadge
 import com.bh2xol.todo.core.ui.AppSpacing
+import com.bh2xol.todo.core.ui.LocalIsCompactPhone
+import com.bh2xol.todo.core.ui.cardSurfaceColor
 import com.bh2xol.todo.feature.rail.AssistantSparkleIcon
 import kotlinx.coroutines.launch
 
@@ -143,37 +145,79 @@ fun AssistantScreen(
         return
     }
 
+    val isCompactPhone = LocalIsCompactPhone.current
+    val pageHorizontalPad = if (isCompactPhone) AppSpacing.pagePadPhone else AppSpacing.pagePadPad
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = AppSpacing.pagePadPhone, vertical = AppSpacing.md),
+            .padding(horizontal = pageHorizontalPad, vertical = AppSpacing.md),
     ) {
-        AppPageHeader(
-            title = tr("assistant.title", "助手"),
-            actions = {
+        if (isCompactPhone) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = AppSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+            ) {
                 ModelPill(
-                    modelName = config.modelName.ifBlank { "未配置模型" },
+                    modelName = config.modelName.ifBlank { tr("assistant.unconfigured_model", "未配置模型") },
                     onClick = { showConfig = true },
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                Spacer(Modifier.weight(1f))
                 IconButton(
                     onClick = { if (!busy) onClearMessages() },
                     enabled = !busy,
+                    modifier = Modifier.size(40.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.AddComment,
-                        contentDescription = "新对话",
+                        contentDescription = tr("assistant.new_chat", "新对话"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                IconButton(onClick = { showConfig = true }) {
+                IconButton(
+                    onClick = { showConfig = true },
+                    modifier = Modifier.size(40.dp),
+                ) {
                     Icon(
                         imageVector = Icons.Outlined.Tune,
-                        contentDescription = "设置",
+                        contentDescription = tr("assistant.settings", "助手设置"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            },
-        )
+            }
+        } else {
+            AppPageHeader(
+                title = tr("assistant.title", "助手"),
+                hideTitleOnCompactPhone = true,
+                actions = {
+                    ModelPill(
+                        modelName = config.modelName.ifBlank { tr("assistant.unconfigured_model", "未配置模型") },
+                        onClick = { showConfig = true },
+                    )
+                    IconButton(
+                        onClick = { if (!busy) onClearMessages() },
+                        enabled = !busy,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AddComment,
+                            contentDescription = tr("assistant.new_chat", "新对话"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { showConfig = true }) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = tr("assistant.settings", "助手设置"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+            )
+        }
 
         if (messages.isEmpty()) {
             AssistantEmptyState(
@@ -222,11 +266,13 @@ fun AssistantScreen(
 private fun ModelPill(
     modelName: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         onClick = onClick,
+        modifier = modifier,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = cardSurfaceColor(baseColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
     ) {
         Text(
@@ -236,7 +282,7 @@ private fun ModelPill(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
-                .widthIn(max = 150.dp)
+                .widthIn(max = 160.dp)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         )
     }
@@ -322,7 +368,7 @@ private fun StarterPromptCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = cardSurfaceColor(),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f)),
     ) {
         Row(
@@ -391,7 +437,7 @@ private fun ChatBubbleItem(message: ChatMessage) {
             color = if (isUser) {
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
             } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
+                cardSurfaceColor()
             },
             border = if (isUser) {
                 BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
@@ -421,7 +467,7 @@ private fun ThinkingBubble() {
     ) {
         Surface(
             shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 6.dp, bottomEnd = 18.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            color = cardSurfaceColor(),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -466,7 +512,7 @@ private fun UnconfiguredApiBanner(onClick: () -> Unit) {
                 modifier = Modifier.size(18.dp),
             )
             Text(
-                text = "尚未配置 AI 服务，轻点开始设置",
+                text = tr("assistant.unconfigured_banner", "尚未配置智能助手，轻点开始设置"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Medium,
@@ -492,7 +538,7 @@ private fun ChatInputBar(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = cardSurfaceColor(),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
     ) {
         Row(
@@ -600,6 +646,9 @@ private fun AssistantConfigView(
     var newMcpAuth by remember { mutableStateOf("") }
     var showMcpAuth by remember { mutableStateOf(false) }
 
+    val isCompactPhone = LocalIsCompactPhone.current
+    val rowHorizPad = if (isCompactPhone) AppSpacing.md else AppSpacing.lg
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -616,11 +665,11 @@ private fun AssistantConfigView(
             IconButton(onClick = onBack) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = "返回",
+                    contentDescription = tr("action.back", "返回"),
                 )
             }
             Text(
-                text = "助手设置",
+                text = tr("assistant.settings", "助手设置"),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -643,7 +692,7 @@ private fun AssistantConfigView(
                 },
                 shape = RoundedCornerShape(12.dp),
             ) {
-                Text("保存")
+                Text(tr("action.save", "保存"))
             }
         }
 
@@ -655,7 +704,7 @@ private fun AssistantConfigView(
             verticalArrangement = Arrangement.spacedBy(AppSpacing.lg),
         ) {
             // 1. Model Connection
-            AppSectionCard(title = "模型连接") {
+            AppSectionCard(title = tr("assistant.model_connection", "模型连接")) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -665,16 +714,16 @@ private fun AssistantConfigView(
                     OutlinedTextField(
                         value = apiBase,
                         onValueChange = { apiBase = it },
-                        label = { Text("服务地址") },
-                        placeholder = { Text("https://api.openai.com/v1") },
+                        label = { Text(tr("assistant.service_url", "服务地址")) },
+                        placeholder = { Text(tr("assistant.service_url_hint", "填写服务商提供的网址")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
                         value = apiKey,
                         onValueChange = { apiKey = it },
-                        label = { Text("访问密钥") },
-                        placeholder = { Text("sk-...") },
+                        label = { Text(tr("assistant.access_key", "访问密钥")) },
+                        placeholder = { Text(tr("assistant.access_key_hint", "填写你的访问密钥")) },
                         singleLine = true,
                         visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
@@ -690,8 +739,8 @@ private fun AssistantConfigView(
                     OutlinedTextField(
                         value = model,
                         onValueChange = { model = it },
-                        label = { Text("模型名称") },
-                        placeholder = { Text("gpt-4o-mini") },
+                        label = { Text(tr("assistant.model_name", "模型名称")) },
+                        placeholder = { Text(tr("assistant.model_name_hint", "例如 通用对话模型")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -699,7 +748,7 @@ private fun AssistantConfigView(
             }
 
             // 2. Role / System Prompt
-            AppSectionCard(title = "角色设定") {
+            AppSectionCard(title = tr("assistant.role_settings", "角色设定")) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -709,7 +758,7 @@ private fun AssistantConfigView(
                     OutlinedTextField(
                         value = prompt,
                         onValueChange = { prompt = it },
-                        label = { Text("系统提示词") },
+                        label = { Text(tr("assistant.system_prompt", "助手引导语")) },
                         minLines = 4,
                         maxLines = 10,
                         modifier = Modifier.fillMaxWidth(),
@@ -718,11 +767,11 @@ private fun AssistantConfigView(
             }
 
             // 3. Skills
-            AppSectionCard(title = "自定义技能") {
+            AppSectionCard(title = tr("assistant.custom_skills", "自定义技能")) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     if (skills.isEmpty()) {
                         Text(
-                            text = "尚未添加技能，可在下方创建可复用的指令模板。",
+                            text = tr("assistant.skills_empty", "尚未添加技能，可在下方创建可复用的助手指令。"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = AppSpacing.lg, vertical = AppSpacing.md),
@@ -786,9 +835,9 @@ private fun AssistantConfigView(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = AppSpacing.lg, vertical = 12.dp),
+                                        .padding(horizontal = rowHorizPad, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
                                 ) {
                                     Column(
                                         modifier = Modifier.weight(1f),
@@ -821,12 +870,13 @@ private fun AssistantConfigView(
                                             editSkillName = sk.name
                                             editSkillContent = sk.content
                                         },
+                                        modifier = Modifier.size(36.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Edit,
                                             contentDescription = "编辑技能",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp),
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
                                     IconButton(
@@ -834,12 +884,13 @@ private fun AssistantConfigView(
                                             skills = skills.filterNot { it.id == sk.id }
                                             if (editingSkillId == sk.id) editingSkillId = null
                                         },
+                                        modifier = Modifier.size(36.dp),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Delete,
                                             contentDescription = "删除技能",
                                             tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f),
-                                            modifier = Modifier.size(20.dp),
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
                                 }
@@ -949,7 +1000,7 @@ private fun AssistantConfigView(
                     )
 
                     Text(
-                        text = "远程 MCP 服务器",
+                        text = tr("assistant.cloud_tools", "云端工具"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = AppSpacing.lg, end = AppSpacing.lg, top = AppSpacing.md),
@@ -957,7 +1008,7 @@ private fun AssistantConfigView(
 
                     if (mcps.isEmpty()) {
                         Text(
-                            text = "尚未配置远程 MCP 服务。",
+                            text = tr("assistant.cloud_tools_empty", "尚未添加云端工具连接。"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = AppSpacing.lg, vertical = AppSpacing.sm),
@@ -967,9 +1018,9 @@ private fun AssistantConfigView(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = AppSpacing.lg, vertical = 12.dp),
+                                    .padding(horizontal = rowHorizPad, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
                             ) {
                                 Column(
                                     modifier = Modifier.weight(1f),
@@ -985,9 +1036,10 @@ private fun AssistantConfigView(
                                             color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
                                         )
                                         if (m.authHeader.isNotBlank()) {
-                                            AppSoftBadge(text = "已认证")
+                                            AppSoftBadge(text = "已验证")
                                         }
                                     }
                                     Text(
@@ -1006,12 +1058,13 @@ private fun AssistantConfigView(
                                 )
                                 IconButton(
                                     onClick = { mcps = mcps.filterNot { it.id == m.id } },
+                                    modifier = Modifier.size(36.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Delete,
-                                        contentDescription = "删除 MCP",
+                                        contentDescription = tr("assistant.remove_cloud_tool", "移除工具"),
                                         tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f),
-                                        modifier = Modifier.size(20.dp),
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
@@ -1036,36 +1089,36 @@ private fun AssistantConfigView(
                         verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
                     ) {
                         Text(
-                            text = "添加远程 MCP",
+                            text = tr("assistant.add_cloud_tool", "添加云端工具"),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         OutlinedTextField(
                             value = newMcpName,
                             onValueChange = { newMcpName = it },
-                            label = { Text("MCP 名称") },
+                            label = { Text(tr("assistant.cloud_tool_name", "工具名称")) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
                             value = newMcpUrl,
                             onValueChange = { newMcpUrl = it },
-                            label = { Text("服务地址") },
+                            label = { Text(tr("assistant.cloud_tool_url", "连接地址")) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedTextField(
                             value = newMcpAuth,
                             onValueChange = { newMcpAuth = it },
-                            label = { Text("认证令牌（可选）") },
-                            placeholder = { Text("Bearer ...") },
+                            label = { Text(tr("assistant.cloud_tool_auth", "访问凭证（可选）")) },
+                            placeholder = { Text(tr("assistant.cloud_tool_auth_hint", "如需验证，请填写访问凭证")) },
                             singleLine = true,
                             visualTransformation = if (showMcpAuth) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
                                 IconButton(onClick = { showMcpAuth = !showMcpAuth }) {
                                     Icon(
                                         imageVector = if (showMcpAuth) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                        contentDescription = if (showMcpAuth) "隐藏认证信息" else "显示认证信息",
+                                        contentDescription = if (showMcpAuth) "隐藏凭证" else "显示凭证",
                                     )
                                 }
                             },
@@ -1097,7 +1150,7 @@ private fun AssistantConfigView(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text("添加 MCP")
+                                Text(tr("assistant.add_cloud_tool_btn", "添加工具"))
                             }
                         }
                     }

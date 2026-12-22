@@ -4,6 +4,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
 import java.util.zip.ZipInputStream
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 enum class ListDensity {
     COMPACT,
@@ -241,5 +243,278 @@ object ThemePackParser {
         val target = File(root, relative).canonicalFile
         if (!target.path.startsWith(root.canonicalPath + File.separator)) return null
         return if (target.exists()) target.absolutePath else null
+    }
+}
+
+/**
+ * Complete Material 3 color token set derived from a [ThemePalette] without leaving any
+ * stock MD3 purple/lavender fallback slots unset.
+ */
+data class ThemeColorTokens(
+    val primary: Long,
+    val onPrimary: Long,
+    val primaryContainer: Long,
+    val onPrimaryContainer: Long,
+    val inversePrimary: Long,
+    val secondary: Long,
+    val onSecondary: Long,
+    val secondaryContainer: Long,
+    val onSecondaryContainer: Long,
+    val tertiary: Long,
+    val onTertiary: Long,
+    val tertiaryContainer: Long,
+    val onTertiaryContainer: Long,
+    val background: Long,
+    val onBackground: Long,
+    val surface: Long,
+    val onSurface: Long,
+    val surfaceVariant: Long,
+    val onSurfaceVariant: Long,
+    val surfaceTint: Long,
+    val inverseSurface: Long,
+    val inverseOnSurface: Long,
+    val error: Long,
+    val onError: Long,
+    val errorContainer: Long,
+    val onErrorContainer: Long,
+    val outline: Long,
+    val outlineVariant: Long,
+    val scrim: Long,
+    val surfaceBright: Long,
+    val surfaceDim: Long,
+    val surfaceContainer: Long,
+    val surfaceContainerHigh: Long,
+    val surfaceContainerHighest: Long,
+    val surfaceContainerLow: Long,
+    val surfaceContainerLowest: Long,
+)
+
+/**
+ * Pure-Kotlin WCAG 2.1 color contrast helpers so palette accent colors remain legible on dark surfaces.
+ */
+object ThemeContrast {
+
+    fun blendArgb(fromArgb: Long, toArgb: Long, ratio: Float): Long {
+        val t = ratio.coerceIn(0f, 1f)
+        val a1 = ((fromArgb ushr 24) and 0xFFL).toInt()
+        val r1 = ((fromArgb ushr 16) and 0xFFL).toInt()
+        val g1 = ((fromArgb ushr 8) and 0xFFL).toInt()
+        val b1 = (fromArgb and 0xFFL).toInt()
+
+        val a2 = ((toArgb ushr 24) and 0xFFL).toInt()
+        val r2 = ((toArgb ushr 16) and 0xFFL).toInt()
+        val g2 = ((toArgb ushr 8) and 0xFFL).toInt()
+        val b2 = (toArgb and 0xFFL).toInt()
+
+        val a = (a1 + (a2 - a1) * t).roundToInt().coerceIn(0, 255).toLong()
+        val r = (r1 + (r2 - r1) * t).roundToInt().coerceIn(0, 255).toLong()
+        val g = (g1 + (g2 - g1) * t).roundToInt().coerceIn(0, 255).toLong()
+        val b = (b1 + (b2 - b1) * t).roundToInt().coerceIn(0, 255).toLong()
+        return (a shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    fun resolveColorTokens(palette: ThemePalette, isDark: Boolean): ThemeColorTokens {
+        val white = 0xFFFFFFFFL
+        val black = 0xFF000000L
+        if (isDark) {
+            val primaryContainer = blendArgb(palette.card, palette.primary, 0.22f)
+            val primaryContainerText = blendArgb(palette.primary, white, 0.60f)
+            val onPrimaryContainer = if (contrastRatio(primaryContainerText, primaryContainer) >= 4.5) {
+                primaryContainerText
+            } else {
+                palette.onSurface
+            }
+            val secondary = palette.mutedText
+            val onSecondary = if (contrastRatio(palette.surface, secondary) >= 4.5) palette.surface else black
+            val secondaryContainer = blendArgb(palette.card, palette.primary, 0.18f)
+            val tertiary = blendArgb(palette.primary, palette.mutedText, 0.40f)
+            val onTertiary = if (contrastRatio(palette.onPrimary, tertiary) >= 4.5) {
+                palette.onPrimary
+            } else if (contrastRatio(palette.surface, tertiary) >= 4.5) {
+                palette.surface
+            } else {
+                black
+            }
+            val tertiaryContainer = blendArgb(palette.card, palette.primary, 0.12f)
+            val error = palette.quadrantHigh
+            val onError = if (contrastRatio(0xFF450A0AL, error) >= 4.5) 0xFF450A0AL else black
+            val errorContainer = blendArgb(palette.card, 0xFFB91C1CL, 0.30f)
+            val errorContainerText = blendArgb(palette.quadrantHigh, white, 0.50f)
+            val onErrorContainer = if (contrastRatio(errorContainerText, errorContainer) >= 4.5) {
+                errorContainerText
+            } else {
+                palette.onSurface
+            }
+
+            return ThemeColorTokens(
+                primary = palette.primary,
+                onPrimary = palette.onPrimary,
+                primaryContainer = primaryContainer,
+                onPrimaryContainer = onPrimaryContainer,
+                inversePrimary = blendArgb(palette.primary, palette.surface, 0.45f),
+                secondary = secondary,
+                onSecondary = onSecondary,
+                secondaryContainer = secondaryContainer,
+                onSecondaryContainer = palette.onSurface,
+                tertiary = tertiary,
+                onTertiary = onTertiary,
+                tertiaryContainer = tertiaryContainer,
+                onTertiaryContainer = palette.onSurface,
+                background = palette.surface,
+                onBackground = palette.onSurface,
+                surface = palette.surface,
+                onSurface = palette.onSurface,
+                surfaceVariant = blendArgb(palette.card, palette.outline, 0.25f),
+                onSurfaceVariant = palette.mutedText,
+                surfaceTint = 0x00000000L,
+                inverseSurface = palette.onSurface,
+                inverseOnSurface = palette.surface,
+                error = error,
+                onError = onError,
+                errorContainer = errorContainer,
+                onErrorContainer = onErrorContainer,
+                outline = blendArgb(palette.outline, palette.mutedText, 0.25f),
+                outlineVariant = palette.outline,
+                scrim = black,
+                surfaceBright = blendArgb(palette.card, palette.outline, 0.60f),
+                surfaceDim = palette.surface,
+                surfaceContainer = palette.surfaceContainer,
+                surfaceContainerHigh = blendArgb(palette.card, palette.outline, 0.28f),
+                surfaceContainerHighest = blendArgb(palette.card, palette.outline, 0.50f),
+                surfaceContainerLow = palette.card,
+                surfaceContainerLowest = blendArgb(palette.surface, black, 0.35f),
+            )
+        } else {
+            val primaryContainer = blendArgb(palette.card, palette.primary, 0.14f)
+            val primaryContainerText = blendArgb(palette.primary, palette.onSurface, 0.45f)
+            val onPrimaryContainer = if (contrastRatio(primaryContainerText, primaryContainer) >= 4.5) {
+                primaryContainerText
+            } else {
+                palette.onSurface
+            }
+            val secondary = palette.mutedText
+            val onSecondary = if (contrastRatio(white, secondary) >= 4.5) white else palette.onSurface
+            val secondaryContainer = blendArgb(palette.surfaceContainer, palette.primary, 0.12f)
+            val tertiary = blendArgb(palette.primary, palette.mutedText, 0.40f)
+            val onTertiary = if (contrastRatio(white, tertiary) >= 4.5) white else palette.onSurface
+            val tertiaryContainer = blendArgb(palette.surfaceContainer, palette.primary, 0.08f)
+            val error = palette.quadrantHigh
+            val onError = if (contrastRatio(white, error) >= 4.5) white else black
+            val errorContainer = blendArgb(palette.card, palette.quadrantHigh, 0.14f)
+            val errorContainerText = blendArgb(palette.quadrantHigh, black, 0.45f)
+            val onErrorContainer = if (contrastRatio(errorContainerText, errorContainer) >= 4.5) {
+                errorContainerText
+            } else {
+                palette.onSurface
+            }
+
+            return ThemeColorTokens(
+                primary = palette.primary,
+                onPrimary = palette.onPrimary,
+                primaryContainer = primaryContainer,
+                onPrimaryContainer = onPrimaryContainer,
+                inversePrimary = blendArgb(palette.primary, white, 0.45f),
+                secondary = secondary,
+                onSecondary = onSecondary,
+                secondaryContainer = secondaryContainer,
+                onSecondaryContainer = palette.onSurface,
+                tertiary = tertiary,
+                onTertiary = onTertiary,
+                tertiaryContainer = tertiaryContainer,
+                onTertiaryContainer = palette.onSurface,
+                background = palette.surface,
+                onBackground = palette.onSurface,
+                surface = palette.surface,
+                onSurface = palette.onSurface,
+                surfaceVariant = palette.surfaceContainer,
+                onSurfaceVariant = palette.mutedText,
+                surfaceTint = 0x00000000L,
+                inverseSurface = palette.onSurface,
+                inverseOnSurface = palette.surface,
+                error = error,
+                onError = onError,
+                errorContainer = errorContainer,
+                onErrorContainer = onErrorContainer,
+                outline = blendArgb(palette.outline, palette.mutedText, 0.30f),
+                outlineVariant = palette.outline,
+                scrim = black,
+                surfaceBright = palette.card,
+                surfaceDim = blendArgb(palette.surface, palette.outline, 0.50f),
+                surfaceContainer = palette.surfaceContainer,
+                surfaceContainerHigh = blendArgb(palette.surfaceContainer, palette.outline, 0.35f),
+                surfaceContainerHighest = blendArgb(palette.surfaceContainer, palette.outline, 0.65f),
+                surfaceContainerLow = palette.card,
+                surfaceContainerLowest = palette.card,
+            )
+        }
+    }
+
+    fun relativeLuminance(argb: Long): Double {
+        fun linearize(channel: Int): Double {
+            val srgb = (channel.coerceIn(0, 255)) / 255.0
+            return if (srgb <= 0.03928) srgb / 12.92 else ((srgb + 0.055) / 1.055).pow(2.4)
+        }
+        val r = ((argb shr 16) and 0xFFL).toInt()
+        val g = ((argb shr 8) and 0xFFL).toInt()
+        val b = (argb and 0xFFL).toInt()
+        return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
+    }
+
+    fun contrastRatio(foregroundArgb: Long, backgroundArgb: Long): Double {
+        val l1 = relativeLuminance(foregroundArgb)
+        val l2 = relativeLuminance(backgroundArgb)
+        val lighter = maxOf(l1, l2)
+        val darker = minOf(l1, l2)
+        return (lighter + 0.05) / (darker + 0.05)
+    }
+
+    /**
+     * Lifts [argb] toward white while preserving RGB hue proportions until WCAG contrast against
+     * [backgroundArgb] reaches at least [minContrast] (default 4.5:1 AA normal text).
+     */
+    fun lightenForDarkSurface(
+        argb: Long,
+        backgroundArgb: Long = ThemePack.DefaultDarkPalette.card,
+        minContrast: Double = 4.5,
+    ): Long {
+        if (relativeLuminance(backgroundArgb) >= 0.5) return argb
+        if (contrastRatio(argb, backgroundArgb) >= minContrast) return argb
+
+        val alpha = (argb ushr 24) and 0xFFL
+        val r0 = ((argb shr 16) and 0xFFL).toInt()
+        val g0 = ((argb shr 8) and 0xFFL).toInt()
+        val b0 = (argb and 0xFFL).toInt()
+
+        fun blend(t: Double): Long {
+            val r = (r0 + (255 - r0) * t).roundToInt().coerceIn(0, 255).toLong()
+            val g = (g0 + (255 - g0) * t).roundToInt().coerceIn(0, 255).toLong()
+            val b = (b0 + (255 - b0) * t).roundToInt().coerceIn(0, 255).toLong()
+            return (alpha shl 24) or (r shl 16) or (g shl 8) or b
+        }
+
+        val targetContrast = minContrast + 0.08
+        var lo = 0.0
+        var hi = 1.0
+        repeat(24) {
+            val mid = (lo + hi) * 0.5
+            if (contrastRatio(blend(mid), backgroundArgb) >= targetContrast) {
+                hi = mid
+            } else {
+                lo = mid
+            }
+        }
+        val candidate = blend(hi)
+        return if (contrastRatio(candidate, backgroundArgb) >= minContrast) candidate else blend(1.0)
+    }
+
+    fun accessibleAccentArgb(
+        colorLong: Long,
+        isDark: Boolean,
+        darkSurfaceArgb: Long = ThemePack.DefaultDarkPalette.card,
+        minContrast: Double = 4.5,
+    ): Long = if (isDark) {
+        lightenForDarkSurface(colorLong, darkSurfaceArgb, minContrast)
+    } else {
+        colorLong
     }
 }

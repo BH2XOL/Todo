@@ -1,5 +1,6 @@
 package com.bh2xol.todo.feature.pomodoro
 
+import android.content.Context
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -9,7 +10,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,13 +29,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.outlined.Vibration
+import androidx.compose.material.icons.outlined.VolumeOff
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -48,6 +57,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,25 +65,37 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bh2xol.todo.core.i18n.LocalI18n
 import com.bh2xol.todo.core.i18n.tr
 import com.bh2xol.todo.core.model.PomodoroSession
 import com.bh2xol.todo.core.model.TodoItem
+import com.bh2xol.todo.core.theme.accessibleAccentColor
 import com.bh2xol.todo.core.ui.AppPageHeader
 import com.bh2xol.todo.core.ui.AppSoftBadge
 import com.bh2xol.todo.core.ui.AppSpacing
+import com.bh2xol.todo.core.ui.LocalIsCompactPhone
+import com.bh2xol.todo.core.ui.cardSurfaceColor
 import kotlinx.coroutines.delay
 import java.time.LocalDate
+
+private const val POMODORO_PREFS_NAME = "todo_pomodoro_prefs"
+private const val KEY_ENABLE_SOUND = "enable_sound"
+private const val KEY_ENABLE_VIBRATION = "enable_vibration"
 
 /**
  * Serene, minimalist Pomodoro Focus Mode screen backed by an app-level [PomodoroTimerController]
  * so switching tabs never interrupts a running focus session.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PomodoroScreen(
     controller: PomodoroTimerController,
@@ -82,8 +104,15 @@ fun PomodoroScreen(
     onSessionCompleted: (PomodoroSession) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val prefs = remember(context) {
+        context.getSharedPreferences(POMODORO_PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
     var showTaskPicker by remember { mutableStateOf(false) }
     var showStats by remember { mutableStateOf(false) }
+    var enableSound by remember(prefs) { mutableStateOf(prefs.getBoolean(KEY_ENABLE_SOUND, true)) }
+    var enableVibration by remember(prefs) { mutableStateOf(prefs.getBoolean(KEY_ENABLE_VIBRATION, true)) }
 
     val activeTasks = remember(allItems) { allItems.filter { !it.status.isDoneOrAbandoned } }
     val linkedTask = remember(activeTasks, allItems, controller.linkedTaskId) {
@@ -98,7 +127,20 @@ fun PomodoroScreen(
         }
     }
 
-    val totalSeconds = (controller.focusMinutes * 60).coerceAtLeast(1)
+    var handledEventId by remember { mutableLongStateOf(controller.completionEventId) }
+    LaunchedEffect(controller.completionEventId) {
+        val eventId = controller.completionEventId
+        if (eventId > 0L && eventId != handledEventId) {
+            handledEventId = eventId
+            PomodoroAlertPlayer.playCompletionAlert(
+                context = context,
+                enableSound = enableSound,
+                enableVibration = enableVibration,
+            )
+        }
+    }
+
+    val totalSeconds = controller.phaseDurationSeconds().coerceAtLeast(1)
     val targetFraction = (controller.remainingSeconds.toFloat() / totalSeconds.toFloat()).coerceIn(0f, 1f)
     val sweepFraction by animateFloatAsState(
         targetValue = targetFraction,
@@ -106,100 +148,107 @@ fun PomodoroScreen(
         label = "pomodoro_ring_sweep",
     )
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(AppSpacing.pagePadPad),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        AppPageHeader(
-            title = tr("pomodoro.title", "专注"),
-            actions = {
-                IconButton(onClick = { showStats = true }) {
-                    Icon(
-                        imageVector = Icons.Outlined.BarChart,
-                        contentDescription = tr("pomodoro.stats", "专注统计"),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            },
-        )
+    val phaseAccent = when (controller.currentPhase) {
+        PomodoroPhase.FOCUS -> MaterialTheme.colorScheme.primary
+        PomodoroPhase.SHORT_BREAK -> accessibleAccentColor(0xFF006A6A)
+        PomodoroPhase.LONG_BREAK -> accessibleAccentColor(0xFF1E8E3E)
+    }
 
-        Spacer(Modifier.height(AppSpacing.xs))
+    val focusLabel = tr("pomodoro.phase_focus", "专注")
+    val shortBreakLabel = tr("pomodoro.phase_short_break", "短休息")
+    val longBreakLabel = tr("pomodoro.phase_long_break", "长休息")
+    val currentPhaseLabel = when (controller.currentPhase) {
+        PomodoroPhase.FOCUS -> focusLabel
+        PomodoroPhase.SHORT_BREAK -> shortBreakLabel
+        PomodoroPhase.LONG_BREAK -> longBreakLabel
+    }
 
-        // Subtle task selector pill
-        Box {
-            Surface(
-                onClick = { showTaskPicker = true },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .widthIn(max = 280.dp)
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    val isEnglish = LocalI18n.current.pack?.locale?.startsWith("en", ignoreCase = true) == true
+    val soundLabel = tr("pomodoro.sound", if (isEnglish) "Sound" else "提示音")
+    val vibrationLabel = tr("pomodoro.vibration", if (isEnglish) "Vibration" else "震动")
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isCompactPhone = LocalIsCompactPhone.current || maxWidth < 600.dp
+        val isShortScreen = maxHeight < 640.dp
+        val pagePad = if (isCompactPhone) AppSpacing.pagePadPhone else AppSpacing.pagePadPad
+        val ringSize = if (isCompactPhone || isShortScreen) 216.dp else 260.dp
+        val timerFontSize = if (isCompactPhone || isShortScreen) 44.sp else 52.sp
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = pagePad, vertical = if (isShortScreen) AppSpacing.md else pagePad),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            AppPageHeader(
+                title = tr("pomodoro.title", "专注"),
+                hideTitleOnCompactPhone = true,
+                actions = {
+                    IconButton(onClick = { showStats = true }) {
+                        Icon(
+                            imageVector = Icons.Outlined.BarChart,
+                            contentDescription = tr("pomodoro.stats", "专注统计"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+            )
+
+            Spacer(Modifier.height(AppSpacing.xs))
+
+            // Subtle task selector pill
+            Box {
+                Surface(
+                    onClick = { showTaskPicker = true },
+                    shape = CircleShape,
+                    color = cardSurfaceColor(),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.TaskAlt,
-                        contentDescription = null,
-                        tint = if (linkedTask != null) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = linkedTask?.title ?: tr("pomodoro.free_focus", "自由专注"),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Icon(
-                        imageVector = Icons.Outlined.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-
-            DropdownMenu(
-                expanded = showTaskPicker,
-                onDismissRequest = { showTaskPicker = false },
-            ) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = tr("pomodoro.free_focus", "自由专注"),
-                            fontWeight = if (controller.linkedTaskId == null) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (controller.linkedTaskId == null) {
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = 280.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.TaskAlt,
+                            contentDescription = null,
+                            tint = if (linkedTask != null) {
                                 MaterialTheme.colorScheme.primary
                             } else {
-                                MaterialTheme.colorScheme.onSurface
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             },
+                            modifier = Modifier.size(16.dp),
                         )
-                    },
-                    onClick = {
-                        controller.selectTask(null)
-                        showTaskPicker = false
-                    },
-                )
-                activeTasks.take(20).forEach { task ->
-                    val isSelected = task.id == controller.linkedTaskId
+                        Text(
+                            text = linkedTask?.title ?: tr("pomodoro.free_focus", "自由专注"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = showTaskPicker,
+                    onDismissRequest = { showTaskPicker = false },
+                ) {
                     DropdownMenuItem(
                         text = {
                             Text(
-                                text = task.title,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isSelected) {
+                                text = tr("pomodoro.free_focus", "自由专注"),
+                                fontWeight = if (controller.linkedTaskId == null) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (controller.linkedTaskId == null) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
                                     MaterialTheme.colorScheme.onSurface
@@ -207,161 +256,314 @@ fun PomodoroScreen(
                             )
                         },
                         onClick = {
-                            controller.selectTask(task.id)
+                            controller.selectTask(null)
                             showTaskPicker = false
                         },
                     )
+                    activeTasks.take(20).forEach { task ->
+                        val isSelected = task.id == controller.linkedTaskId
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = task.title,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                            },
+                            onClick = {
+                                controller.selectTask(task.id)
+                                showTaskPicker = false
+                            },
+                        )
+                    }
                 }
             }
-        }
 
-        Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(if (isShortScreen) 12.dp else 16.dp))
 
-        // Slim circular progress ring with crisp timer display
-        Box(
-            modifier = Modifier.size(260.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            val trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-            val ringColor = MaterialTheme.colorScheme.primary
-            Canvas(modifier = Modifier.fillMaxSize().padding(8.dp)) {
-                val stroke = 10.dp.toPx()
-                drawArc(
-                    color = trackColor,
-                    startAngle = -90f,
-                    sweepAngle = 360f,
-                    useCenter = false,
-                    style = Stroke(width = stroke, cap = StrokeCap.Round),
-                )
-                if (sweepFraction > 0f) {
+            // Goodtime-style phase switcher & badge
+            Row(
+                modifier = Modifier.alpha(if (controller.isRunning) 0.6f else 1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf(
+                    PomodoroPhase.FOCUS to focusLabel,
+                    PomodoroPhase.SHORT_BREAK to shortBreakLabel,
+                    PomodoroPhase.LONG_BREAK to longBreakLabel,
+                ).forEach { (phase, label) ->
+                    val selected = controller.currentPhase == phase
+                    val pillAccent = when (phase) {
+                        PomodoroPhase.FOCUS -> MaterialTheme.colorScheme.primary
+                        PomodoroPhase.SHORT_BREAK -> accessibleAccentColor(0xFF006A6A)
+                        PomodoroPhase.LONG_BREAK -> accessibleAccentColor(0xFF1E8E3E)
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) pillAccent.copy(alpha = 0.14f) else cardSurfaceColor(),
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) pillAccent.copy(alpha = 0.45f)
+                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        ),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(enabled = !controller.isRunning) {
+                                controller.selectPhase(phase)
+                            },
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) pillAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // 4-dot cycle progress indicator
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (index in 0 until controller.cyclesBeforeLongBreak) {
+                    val completed = index < controller.completedFocusInCycle
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (completed) phaseAccent
+                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                            ),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(if (isShortScreen) 14.dp else 22.dp))
+
+            // Slim circular progress ring with crisp timer display
+            Box(
+                modifier = Modifier.size(ringSize),
+                contentAlignment = Alignment.Center,
+            ) {
+                val trackColor = phaseAccent.copy(alpha = 0.12f)
+                Canvas(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+                    val stroke = 10.dp.toPx()
                     drawArc(
-                        color = ringColor,
+                        color = trackColor,
                         startAngle = -90f,
-                        sweepAngle = 360f * sweepFraction,
+                        sweepAngle = 360f,
                         useCenter = false,
                         style = Stroke(width = stroke, cap = StrokeCap.Round),
                     )
+                    if (sweepFraction > 0f) {
+                        drawArc(
+                            color = phaseAccent,
+                            startAngle = -90f,
+                            sweepAngle = 360f * sweepFraction,
+                            useCenter = false,
+                            style = Stroke(width = stroke, cap = StrokeCap.Round),
+                        )
+                    }
                 }
-            }
 
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                val mins = controller.remainingSeconds / 60
-                val secs = controller.remainingSeconds % 60
-                Text(
-                    text = "%02d:%02d".format(mins, secs),
-                    fontSize = 52.sp,
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = 1.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.displayMedium.copy(
-                        fontFeatureSettings = "tnum",
-                    ),
-                )
-                Text(
-                    text = if (controller.isRunning) {
-                        tr("pomodoro.focusing", "专注中")
-                    } else {
-                        tr("pomodoro.ready", "准备开始")
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (controller.isRunning) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
-        }
-
-        Spacer(Modifier.height(28.dp))
-
-        // Clean duration preset pills
-        Row(
-            modifier = Modifier.alpha(if (controller.isRunning) 0.45f else 1f),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            listOf(15, 25, 45, 60).forEach { mins ->
-                val selected = controller.focusMinutes == mins
-                Surface(
-                    shape = CircleShape,
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    },
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(enabled = !controller.isRunning) {
-                            controller.selectDuration(mins)
-                        },
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    val mins = controller.remainingSeconds / 60
+                    val secs = controller.remainingSeconds % 60
                     Text(
-                        text = "${mins}m",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primary
+                        text = "%02d:%02d".format(mins, secs),
+                        fontSize = timerFontSize,
+                        fontWeight = FontWeight.Light,
+                        letterSpacing = 1.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.displayMedium.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                    )
+                    Text(
+                        text = when {
+                            controller.currentPhase == PomodoroPhase.FOCUS && controller.isRunning ->
+                                tr("pomodoro.focusing", "专注中")
+                            controller.currentPhase == PomodoroPhase.FOCUS ->
+                                tr("pomodoro.ready", "准备开始")
+                            else -> currentPhaseLabel
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (controller.isRunning || controller.currentPhase != PomodoroPhase.FOCUS) {
+                            phaseAccent
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
             }
-        }
 
-        Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(if (isShortScreen) 16.dp else 24.dp))
 
-        // Primary Start/Pause pill button + subtle Reset icon button
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Button(
-                onClick = { controller.toggleStartPause() },
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 12.dp),
-                modifier = Modifier.height(48.dp),
-            ) {
-                Icon(
-                    imageVector = if (controller.isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (controller.isRunning) {
-                        tr("pomodoro.pause", "暂停")
-                    } else {
-                        tr("pomodoro.start", "开始专注")
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                )
+            // Clean focus duration preset pills (active in focus phase)
+            if (controller.currentPhase == PomodoroPhase.FOCUS) {
+                Row(
+                    modifier = Modifier.alpha(if (controller.isRunning) 0.45f else 1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf(15, 25, 45, 60).forEach { mins ->
+                        val selected = controller.focusMinutes == mins
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) {
+                                phaseAccent.copy(alpha = 0.14f)
+                            } else {
+                                cardSurfaceColor()
+                            },
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(enabled = !controller.isRunning) {
+                                    controller.selectDuration(mins)
+                                },
+                        ) {
+                            Text(
+                                text = "${mins}m",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) {
+                                    phaseAccent
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(if (isShortScreen) 16.dp else 22.dp))
             }
 
-            Surface(
-                onClick = { controller.reset() },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                modifier = Modifier.size(48.dp),
+            // Primary Start/Pause pill button + Reset + Skip Break during breaks
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                Button(
+                    onClick = { controller.toggleStartPause() },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 28.dp, vertical = 12.dp),
+                    modifier = Modifier.height(48.dp),
+                ) {
                     Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = tr("pomodoro.reset", "重置"),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        imageVector = if (controller.isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = null,
                         modifier = Modifier.size(20.dp),
                     )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = when {
+                            controller.isRunning -> tr("pomodoro.pause", "暂停")
+                            controller.currentPhase == PomodoroPhase.FOCUS -> tr("pomodoro.start", "开始专注")
+                            else -> currentPhaseLabel
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+
+                Surface(
+                    onClick = { controller.reset() },
+                    shape = CircleShape,
+                    color = cardSurfaceColor(),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = tr("pomodoro.reset", "重置"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+
+                if (controller.currentPhase != PomodoroPhase.FOCUS) {
+                    Surface(
+                        onClick = { controller.skipPhase() },
+                        shape = CircleShape,
+                        color = cardSurfaceColor(),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.height(48.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = null,
+                                tint = phaseAccent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = tr("pomodoro.skip_break", "跳过休息"),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
                 }
             }
-        }
 
-        Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(if (isShortScreen) 14.dp else 20.dp))
+
+            // Sound & Vibration completion alert toggles
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PomodoroAlertToggleChip(
+                    label = soundLabel,
+                    icon = if (enableSound) Icons.Outlined.VolumeUp else Icons.Outlined.VolumeOff,
+                    enabled = enableSound,
+                    accentColor = phaseAccent,
+                    onClick = {
+                        val next = !enableSound
+                        enableSound = next
+                        prefs.edit().putBoolean(KEY_ENABLE_SOUND, next).apply()
+                    },
+                )
+                PomodoroAlertToggleChip(
+                    label = vibrationLabel,
+                    icon = Icons.Outlined.Vibration,
+                    enabled = enableVibration,
+                    accentColor = phaseAccent,
+                    onClick = {
+                        val next = !enableVibration
+                        enableVibration = next
+                        prefs.edit().putBoolean(KEY_ENABLE_VIBRATION, next).apply()
+                    },
+                )
+            }
+
+            Spacer(Modifier.height(AppSpacing.md))
+        }
     }
 
     if (showStats) {
@@ -370,6 +572,46 @@ fun PomodoroScreen(
             allItems = allItems,
             onDismiss = { showStats = false },
         )
+    }
+}
+
+@Composable
+private fun PomodoroAlertToggleChip(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (enabled) accentColor.copy(alpha = 0.12f) else cardSurfaceColor(),
+        border = BorderStroke(
+            1.dp,
+            if (enabled) accentColor.copy(alpha = 0.35f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (enabled) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (enabled) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 
@@ -444,7 +686,7 @@ private fun PomodoroStatsDialog(
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            color = cardSurfaceColor(),
                         ) {
                             Box(modifier = Modifier.padding(AppSpacing.md)) {
                                 AnnualHeatmapGrid(year = today.year, dayMinutes = heatmap)
@@ -485,7 +727,7 @@ private fun PomodoroStatsDialog(
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            color = cardSurfaceColor(),
                         ) {
                             Box(modifier = Modifier.padding(AppSpacing.md)) {
                                 TrendBarChart(bars = bars)
@@ -523,7 +765,7 @@ private fun PomodoroStatsDialog(
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            color = cardSurfaceColor(),
                         ) {
                             Row(
                                 modifier = Modifier
@@ -569,7 +811,7 @@ private fun StatMiniCard(
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = cardSurfaceColor(),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),

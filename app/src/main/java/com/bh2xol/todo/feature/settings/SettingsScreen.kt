@@ -10,6 +10,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,7 +52,6 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -112,6 +112,8 @@ import com.bh2xol.todo.core.settings.TimeZoneRolloverPreference
 import com.bh2xol.todo.core.settings.WeekStartPreference
 import com.bh2xol.todo.core.theme.DarkModePreference
 import com.bh2xol.todo.core.theme.ThemePack
+import com.bh2xol.todo.core.ui.AppAlertDialog
+import com.bh2xol.todo.core.ui.AppDialogDefaults
 import com.bh2xol.todo.core.ui.AppEmptyState
 import com.bh2xol.todo.core.ui.AppPageHeader
 import com.bh2xol.todo.core.ui.AppSectionCard
@@ -148,8 +150,8 @@ private enum class SettingsCategory(
     ),
     EXTENSIONS(
         titleKey = "settings.cat_extensions",
-        fallbackTitle = "主题与插件",
-        subtitle = "外观主题与扩展功能",
+        fallbackTitle = "主题与扩展",
+        subtitle = "外观样式与更多扩展能力",
         icon = Icons.Outlined.Extension,
     ),
     BACKUP(
@@ -323,7 +325,7 @@ fun SettingsScreen(
 
     // Backup warning dialog before importing any third-party theme / plugin / language pack
     pendingImport?.let { kind ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { pendingImport = null },
             title = { Text(tr("backup.import_warning_title", "导入前建议先备份")) },
             text = {
@@ -364,7 +366,7 @@ fun SettingsScreen(
 
     // Secondary confirmation dialog before restoring local JSON backup
     if (showImportBackupConfirm) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showImportBackupConfirm = false },
             title = { Text(tr("settings.backup_import", "导入本地备份")) },
             text = {
@@ -486,12 +488,6 @@ private fun PhoneCategoryList(
         contentPadding = PaddingValues(AppSpacing.pagePadPhone),
         verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
     ) {
-        item {
-            AppPageHeader(
-                title = tr("settings.title", "设置"),
-                subtitle = "偏好、外观、备份与关于",
-            )
-        }
         item {
             AppSectionCard {
                 SettingsCategory.entries.forEachIndexed { index, category ->
@@ -689,9 +685,9 @@ private fun GeneralAppearanceSection(
     onDynamicColorChange: (Boolean) -> Unit,
 ) {
     val darkModeOptions = listOf(
-        DarkModePreference.SYSTEM to "跟随系统",
-        DarkModePreference.LIGHT to "浅色",
-        DarkModePreference.DARK to "深色",
+        DarkModePreference.SYSTEM to tr("settings.option_auto", "自动"),
+        DarkModePreference.LIGHT to tr("settings.option_light", "浅色"),
+        DarkModePreference.DARK to tr("settings.option_dark", "深色"),
     )
 
     AppSectionCard(title = "显示模式") {
@@ -713,7 +709,15 @@ private fun GeneralAppearanceSection(
                         onClick = { onDarkModeChange(pref) },
                         shape = SegmentedButtonDefaults.itemShape(index = index, count = darkModeOptions.size),
                         icon = {},
-                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                     )
                 }
             }
@@ -775,7 +779,7 @@ private fun LanguageSection(
                 Text(tr("settings.import_language", "导入语言包"))
             }
             OutlinedButton(onClick = onExportLanguageTemplate) {
-                Text(tr("settings.export_language", "导出语言模板"))
+                Text(tr("settings.export_language", "导出语言示例"))
             }
         }
     }
@@ -931,19 +935,19 @@ private fun DateTimePreferencesSection(
     }
 
     val timeFormatOptions = listOf(
-        TimeFormatPreference.SYSTEM to "跟随系统",
-        TimeFormatPreference.HOUR_24 to "24 小时制",
-        TimeFormatPreference.HOUR_12 to "12 小时制",
+        TimeFormatPreference.SYSTEM to tr("settings.option_auto", "自动"),
+        TimeFormatPreference.HOUR_24 to tr("settings.time_24h", "24小时"),
+        TimeFormatPreference.HOUR_12 to tr("settings.time_12h", "12小时"),
     )
     val weekStartOptions = listOf(
-        WeekStartPreference.SYSTEM to "跟随系统",
-        WeekStartPreference.MONDAY to "周一",
-        WeekStartPreference.SUNDAY to "周日",
-        WeekStartPreference.SATURDAY to "周六",
+        WeekStartPreference.SYSTEM to tr("settings.option_auto", "自动"),
+        WeekStartPreference.MONDAY to tr("settings.week_mon", "周一"),
+        WeekStartPreference.SUNDAY to tr("settings.week_sun", "周日"),
+        WeekStartPreference.SATURDAY to tr("settings.week_sat", "周六"),
     )
     val rolloverOptions = listOf(
-        TimeZoneRolloverPreference.SYSTEM to "跟随系统",
-        TimeZoneRolloverPreference.CUSTOM to "自定义",
+        TimeZoneRolloverPreference.SYSTEM to tr("settings.option_auto", "自动"),
+        TimeZoneRolloverPreference.CUSTOM to tr("settings.option_custom", "自定义"),
     )
 
     AppSectionCard(title = "时间与日历") {
@@ -965,7 +969,15 @@ private fun DateTimePreferencesSection(
                         onClick = { onUpdateSettings(settings.copy(timeFormat = pref)) },
                         shape = SegmentedButtonDefaults.itemShape(index = index, count = timeFormatOptions.size),
                         icon = {},
-                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                     )
                 }
             }
@@ -994,7 +1006,15 @@ private fun DateTimePreferencesSection(
                         onClick = { onUpdateSettings(settings.copy(weekStart = pref)) },
                         shape = SegmentedButtonDefaults.itemShape(index = index, count = weekStartOptions.size),
                         icon = {},
-                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                     )
                 }
             }
@@ -1028,7 +1048,15 @@ private fun DateTimePreferencesSection(
                         onClick = { onUpdateSettings(settings.copy(timeZoneMode = pref)) },
                         shape = SegmentedButtonDefaults.itemShape(index = index, count = rolloverOptions.size),
                         icon = {},
-                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                     )
                 }
             }
@@ -1073,7 +1101,7 @@ private fun DateTimePreferencesSection(
                         placeholder = { Text(ZoneId.systemDefault().id) },
                         supportingText = {
                             if (zoneIdValid) {
-                                Text("例如 Asia/Shanghai、UTC、America/New_York")
+                                Text("例如 上海 (Asia/Shanghai)")
                             } else {
                                 Text("时区格式有误，请重新输入")
                             }
@@ -1176,12 +1204,12 @@ private fun PluginsSection(
     onUninstallPlugin: (String) -> Unit,
     onOpenPluginView: (PluginManifest, PluginViewContribution) -> Unit,
 ) {
-    AppSectionCard(title = tr("settings.plugin_pack", "扩展插件")) {
+    AppSectionCard(title = tr("settings.plugin_pack", "扩展功能")) {
         if (plugins.isEmpty()) {
             AppEmptyState(
                 icon = Icons.Outlined.Extension,
-                title = "尚未安装扩展插件",
-                subtitle = "导入扩展插件以增加更多视图与工具",
+                title = "尚未安装扩展",
+                subtitle = "导入扩展文件以增加更多实用工具",
                 modifier = Modifier.padding(vertical = AppSpacing.sm),
             )
             HorizontalDivider(
@@ -1213,6 +1241,7 @@ private fun PluginsSection(
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                                 AppSoftBadge(text = "v${plugin.version}")
                             }
@@ -1281,7 +1310,7 @@ private fun PluginsSection(
             verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
         ) {
             FilledTonalButton(onClick = onRequestImportPlugin) {
-                Text("导入插件")
+                Text("导入扩展")
             }
             OutlinedButton(
                 onClick = onDisableAllPlugins,
@@ -1419,7 +1448,7 @@ private fun OptionalAuthSection(
                     onUpdateSettings(settings.copy(authBaseUrl = it))
                 },
                 label = { Text("服务器地址") },
-                placeholder = { Text("例如 https://auth.bh2xol.com") },
+                placeholder = { Text("填写登录服务网址") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1621,9 +1650,10 @@ private fun PluginSandboxWebViewDialog(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
                 .heightIn(min = 360.dp, max = 640.dp),
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp,
+            shape = AppDialogDefaults.shape,
+            color = AppDialogDefaults.containerColor,
+            tonalElevation = AppDialogDefaults.tonalElevation,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
@@ -1642,7 +1672,7 @@ private fun PluginSandboxWebViewDialog(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "${plugin.name} · 只读视图",
+                            text = "${plugin.name} · 预览页面",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -1661,8 +1691,8 @@ private fun PluginSandboxWebViewDialog(
                 if (resolvedFile == null || !resolvedFile.exists()) {
                     AppEmptyState(
                         icon = Icons.Outlined.Extension,
-                        title = "无法加载插件视图",
-                        subtitle = "插件页面文件缺失或已损坏",
+                        title = "无法加载扩展页面",
+                        subtitle = "扩展文件缺失或已损坏",
                         modifier = Modifier.weight(1f),
                     )
                 } else {

@@ -58,10 +58,13 @@ import com.bh2xol.todo.core.model.Priority
 import com.bh2xol.todo.core.model.TimeConstraintValidator
 import com.bh2xol.todo.core.model.TodoFolder
 import com.bh2xol.todo.core.model.TodoItem
+import com.bh2xol.todo.core.theme.accessibleAccentColor
 import com.bh2xol.todo.core.ui.AppEmptyState
 import com.bh2xol.todo.core.ui.AppPageHeader
 import com.bh2xol.todo.core.ui.AppSoftBadge
 import com.bh2xol.todo.core.ui.AppSpacing
+import com.bh2xol.todo.core.ui.LocalIsCompactPhone
+import com.bh2xol.todo.core.ui.cardSurfaceColor
 import com.bh2xol.todo.feature.rail.PriorityFlagIcon
 import org.json.JSONArray
 import java.time.LocalDate
@@ -144,16 +147,22 @@ fun SearchScreen(
     }
 
     val hasActiveFilter = query.isNotBlank() || selectedTag != null || selectedPriority != null
+    val isCompactPhone = LocalIsCompactPhone.current
+    val pagePad = if (isCompactPhone) AppSpacing.pagePadPhone else AppSpacing.lg
+    val cardColor = cardSurfaceColor()
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(AppSpacing.lg),
+            .padding(pagePad),
         verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
     ) {
-        AppPageHeader(
-            title = tr("search.title", "搜索"),
-        )
+        if (!isCompactPhone) {
+            AppPageHeader(
+                title = tr("search.title", "搜索"),
+                hideTitleOnCompactPhone = true,
+            )
+        }
 
         OutlinedTextField(
             value = query,
@@ -168,16 +177,16 @@ fun SearchScreen(
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { query = "" }) {
-                        Icon(Icons.Default.Clear, contentDescription = "清空")
+                        Icon(Icons.Default.Clear, contentDescription = tr("action.clear", "清除"))
                     }
                 }
             },
-            placeholder = { Text("搜索标题、笔记，或输入 #标签...") },
+            placeholder = { Text(tr("search.placeholder", "搜索标题、笔记，或输入 #标签...")) },
             singleLine = true,
             shape = RoundedCornerShape(24.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                focusedContainerColor = cardColor,
+                unfocusedContainerColor = cardColor,
                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
             ),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -317,7 +326,7 @@ fun SearchScreen(
                                 onOpenItem(item)
                             },
                         shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        color = cardSurfaceColor(),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = AppSpacing.lg, vertical = 13.dp),
@@ -374,7 +383,7 @@ fun SearchScreen(
                     }
                     items(matchedCountdowns, key = { "cd_${it.id}" }) { cd ->
                         val targetDate = LocalDate.ofEpochDay(cd.targetDateEpochDay)
-                        val accent = Color(cd.colorHex)
+                        val accent = accessibleAccentColor(cd.colorHex)
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -384,7 +393,7 @@ fun SearchScreen(
                                     onOpenCountdown(cd)
                                 },
                             shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            color = cardSurfaceColor(),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = AppSpacing.lg, vertical = 13.dp),

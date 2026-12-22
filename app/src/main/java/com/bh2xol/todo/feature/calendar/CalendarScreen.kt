@@ -3,6 +3,7 @@ package com.bh2xol.todo.feature.calendar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,12 +25,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -37,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,20 +57,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bh2xol.todo.core.i18n.tr
+import com.bh2xol.todo.core.model.TaskStatus
 import com.bh2xol.todo.core.model.TodoItem
+import com.bh2xol.todo.core.theme.accessibleAccentColor
+import com.bh2xol.todo.core.ui.AppEmptyState
+import com.bh2xol.todo.core.ui.AppSoftBadge
 import com.bh2xol.todo.core.ui.AppSpacing
+import com.bh2xol.todo.core.ui.LocalIsCompactPhone
+import com.bh2xol.todo.core.ui.cardSurfaceColor
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
+import java.time.ZoneId
 
 /**
  * Three-granularity Calendar View: Year / Month / Week.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CalendarScreen(
     allItems: List<TodoItem>,
@@ -73,18 +89,20 @@ fun CalendarScreen(
     onOpenItem: (TodoItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val compact = isCompactPhone || LocalIsCompactPhone.current
     var mode by remember { mutableStateOf(CalendarMode.MONTH) }
     var currentYear by remember { mutableIntStateOf(LocalDate.now().year) }
     var currentMonth by remember { mutableStateOf(YearMonth.now()) }
     var currentWeekStart by remember {
         mutableStateOf(CalendarProjection.startOfWeek(LocalDate.now(), firstDayOfWeek))
     }
+    var selectedMonthDay by remember { mutableStateOf<LocalDate?>(null) }
 
     LaunchedEffect(firstDayOfWeek) {
         currentWeekStart = CalendarProjection.startOfWeek(currentWeekStart, firstDayOfWeek)
     }
 
-    val pagePadding = if (isCompactPhone) AppSpacing.pagePadPhone else AppSpacing.pagePadPad
+    val pagePadding = if (compact) AppSpacing.pagePadPhone else AppSpacing.pagePadPad
 
     val title = when (mode) {
         CalendarMode.YEAR -> "$currentYear 年"
@@ -96,6 +114,7 @@ fun CalendarScreen(
     }
 
     val onPrev: () -> Unit = {
+        selectedMonthDay = null
         when (mode) {
             CalendarMode.YEAR -> currentYear -= 1
             CalendarMode.MONTH -> currentMonth = currentMonth.minusMonths(1)
@@ -104,6 +123,7 @@ fun CalendarScreen(
     }
 
     val onNext: () -> Unit = {
+        selectedMonthDay = null
         when (mode) {
             CalendarMode.YEAR -> currentYear += 1
             CalendarMode.MONTH -> currentMonth = currentMonth.plusMonths(1)
@@ -112,6 +132,7 @@ fun CalendarScreen(
     }
 
     val onToday: () -> Unit = {
+        selectedMonthDay = null
         val today = LocalDate.now()
         currentYear = today.year
         currentMonth = YearMonth.from(today)
@@ -127,11 +148,14 @@ fun CalendarScreen(
         CalendarTopBar(
             title = title,
             mode = mode,
-            isCompactPhone = isCompactPhone,
+            isCompactPhone = compact,
             onPrev = onPrev,
             onNext = onNext,
             onToday = onToday,
-            onSelectMode = { mode = it },
+            onSelectMode = {
+                selectedMonthDay = null
+                mode = it
+            },
         )
 
         when (mode) {
@@ -139,9 +163,10 @@ fun CalendarScreen(
                 year = currentYear,
                 allItems = allItems,
                 firstDayOfWeek = firstDayOfWeek,
-                isCompactPhone = isCompactPhone,
+                isCompactPhone = compact,
                 onSelectMonth = { ym ->
                     currentMonth = ym
+                    selectedMonthDay = null
                     mode = CalendarMode.MONTH
                 },
                 modifier = Modifier.weight(1f),
@@ -151,6 +176,8 @@ fun CalendarScreen(
                 month = currentMonth,
                 allItems = allItems,
                 firstDayOfWeek = firstDayOfWeek,
+                selectedMonthDay = selectedMonthDay,
+                onSelectDay = { selectedMonthDay = it },
                 onOpenItem = onOpenItem,
                 modifier = Modifier.weight(1f),
             )
@@ -158,9 +185,31 @@ fun CalendarScreen(
             CalendarMode.WEEK -> WeekChildTimetableView(
                 weekStart = currentWeekStart,
                 allItems = allItems,
-                isCompactPhone = isCompactPhone,
+                isCompactPhone = compact,
                 onOpenItem = onOpenItem,
                 modifier = Modifier.weight(1f),
+            )
+        }
+    }
+
+    val activeMonthDay = selectedMonthDay
+    if (mode == CalendarMode.MONTH && activeMonthDay != null) {
+        val daySchedule = remember(activeMonthDay, allItems) {
+            CalendarProjection.buildDaySchedule(activeMonthDay, allItems)
+        }
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { selectedMonthDay = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            DayScheduleSheetContent(
+                schedule = daySchedule,
+                onOpenItem = { item ->
+                    selectedMonthDay = null
+                    onOpenItem(item)
+                },
+                onClose = { selectedMonthDay = null },
             )
         }
     }
@@ -306,7 +355,7 @@ private fun CalendarModeSelector(
                 colors = SegmentedButtonDefaults.colors(
                     activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
                     activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    inactiveContainerColor = cardSurfaceColor(),
                     inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     activeBorderColor = borderColor,
                     inactiveBorderColor = borderColor,
@@ -387,7 +436,7 @@ private fun YearBusyView(
                         )
                         .clickable { onSelectMonth(ym) },
                     shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = cardSurfaceColor(),
                 ) {
                     Column(
                         modifier = Modifier.padding(AppSpacing.md),
@@ -501,6 +550,8 @@ private fun MonthParentBarsView(
     month: YearMonth,
     allItems: List<TodoItem>,
     firstDayOfWeek: DayOfWeek,
+    selectedMonthDay: LocalDate?,
+    onSelectDay: (LocalDate) -> Unit,
     onOpenItem: (TodoItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -539,7 +590,7 @@ private fun MonthParentBarsView(
                 .fillMaxWidth()
                 .border(0.5.dp, dividerColor, MaterialTheme.shapes.medium),
             shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            color = cardSurfaceColor(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 for (w in 0 until weekCount) {
@@ -556,17 +607,36 @@ private fun MonthParentBarsView(
                     }
                     val hasOverflow = weekSpans.size > 4
                     val visibleSpans = if (hasOverflow) weekSpans.take(3) else weekSpans
-                    val hiddenCount = weekSpans.size - visibleSpans.size
 
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
                     ) {
-                        // Subtle vertical column dividers
+                        // Clickable day cells + subtle vertical column dividers
                         Row(modifier = Modifier.fillMaxSize()) {
                             for (col in 0 until 7) {
-                                Spacer(modifier = Modifier.weight(1f).fillMaxHeight())
+                                val cellDate = weekCells[col]
+                                val isSelected = cellDate != null && cellDate == selectedMonthDay
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .background(
+                                            if (isSelected) {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.09f)
+                                            } else {
+                                                Color.Transparent
+                                            }
+                                        )
+                                        .then(
+                                            if (cellDate != null) {
+                                                Modifier.clickable { onSelectDay(cellDate) }
+                                            } else {
+                                                Modifier
+                                            }
+                                        ),
+                                )
                                 if (col < 6) {
                                     VerticalDivider(
                                         thickness = 0.5.dp,
@@ -587,6 +657,7 @@ private fun MonthParentBarsView(
                             ) {
                                 weekCells.forEach { d ->
                                     val isToday = d == today
+                                    val isSelected = d != null && d == selectedMonthDay
                                     Box(
                                         modifier = Modifier.weight(1f),
                                         contentAlignment = Alignment.Center,
@@ -597,10 +668,21 @@ private fun MonthParentBarsView(
                                                     .size(22.dp)
                                                     .clip(CircleShape)
                                                     .background(
-                                                        if (isToday) {
-                                                            MaterialTheme.colorScheme.primary
+                                                        when {
+                                                            isToday -> MaterialTheme.colorScheme.primary
+                                                            isSelected -> MaterialTheme.colorScheme.primaryContainer
+                                                            else -> Color.Transparent
+                                                        }
+                                                    )
+                                                    .then(
+                                                        if (isSelected && !isToday) {
+                                                            Modifier.border(
+                                                                1.dp,
+                                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                                                                CircleShape,
+                                                            )
                                                         } else {
-                                                            Color.Transparent
+                                                            Modifier
                                                         }
                                                     ),
                                                 contentAlignment = Alignment.Center,
@@ -608,11 +690,11 @@ private fun MonthParentBarsView(
                                                 Text(
                                                     text = d.dayOfMonth.toString(),
                                                     fontSize = 11.sp,
-                                                    fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Normal,
-                                                    color = if (isToday) {
-                                                        MaterialTheme.colorScheme.onPrimary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurface
+                                                    fontWeight = if (isToday || isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = when {
+                                                        isToday -> MaterialTheme.colorScheme.onPrimary
+                                                        isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                        else -> MaterialTheme.colorScheme.onSurface
                                                     },
                                                 )
                                             }
@@ -625,7 +707,7 @@ private fun MonthParentBarsView(
 
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 visibleSpans.forEach { span ->
-                                    val accent = Color(span.colorHex)
+                                    val accent = accessibleAccentColor(span.colorHex)
                                     Row(modifier = Modifier.fillMaxWidth()) {
                                         var col = 0
                                         while (col < 7) {
@@ -683,14 +765,38 @@ private fun MonthParentBarsView(
                                 }
 
                                 if (hasOverflow) {
-                                    Text(
-                                        text = "+$hiddenCount 更多",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                        maxLines = 1,
-                                    )
+                                    Row(modifier = Modifier.fillMaxWidth()) {
+                                        weekCells.forEach { cellDate ->
+                                            val dayHiddenCount = if (cellDate == null) {
+                                                0
+                                            } else {
+                                                weekSpans.count {
+                                                    !cellDate.isBefore(it.startDate) &&
+                                                        !cellDate.isAfter(it.endDate) &&
+                                                        it !in visibleSpans
+                                                }
+                                            }
+                                            Box(
+                                                modifier = Modifier.weight(1f),
+                                                contentAlignment = Alignment.CenterStart,
+                                            ) {
+                                                if (cellDate != null && dayHiddenCount > 0) {
+                                                    Text(
+                                                        text = "+$dayHiddenCount 更多",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontSize = 10.sp,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                            .clickable { onSelectDay(cellDate) }
+                                                            .padding(horizontal = 2.dp, vertical = 1.dp),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -721,8 +827,10 @@ private fun WeekChildTimetableView(
         now.hour * 60 + now.minute
     }
     val hourHeight = if (isCompactPhone) 48.dp else 54.dp
-    val timeAxisWidth = if (isCompactPhone) 42.dp else 50.dp
+    val timeAxisWidth = if (isCompactPhone) 44.dp else 50.dp
+    val dayColumnWidth = 96.dp
     val scrollState = rememberScrollState()
+    val horizontalScrollState = rememberScrollState()
     val density = LocalDensity.current
     val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
 
@@ -732,15 +840,28 @@ private fun WeekChildTimetableView(
         scrollState.scrollTo(targetPx)
     }
 
+    // On compact phones, center horizontal scroll near today when viewing the current week
+    LaunchedEffect(isCompactPhone, weekStart) {
+        if (isCompactPhone) {
+            val todayIndex = days.indexOf(today)
+            val targetX = if (todayIndex >= 2) {
+                with(density) { (dayColumnWidth * (todayIndex - 1)).roundToPx() }
+            } else {
+                0
+            }
+            horizontalScrollState.scrollTo(targetX)
+        }
+    }
+
     Surface(
         modifier = modifier
             .fillMaxSize()
             .border(0.5.dp, dividerColor, MaterialTheme.shapes.medium),
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = cardSurfaceColor(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // 7-day table header
+            // 7-day table header (left spacer sticky, 7 day headers synced horizontally on phones)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -748,41 +869,59 @@ private fun WeekChildTimetableView(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Spacer(modifier = Modifier.width(timeAxisWidth))
-                days.forEach { d ->
-                    val isToday = d == today
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = dayLabel(d.dayOfWeek),
-                            fontSize = 11.sp,
-                            color = if (isToday) {
-                                MaterialTheme.colorScheme.primary
+                Row(
+                    modifier = if (isCompactPhone) {
+                        Modifier
+                            .weight(1f)
+                            .horizontalScroll(horizontalScrollState)
+                    } else {
+                        Modifier.weight(1f)
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    days.forEachIndexed { idx, d ->
+                        if (idx > 0) {
+                            Spacer(modifier = Modifier.width(0.5.dp))
+                        }
+                        val isToday = d == today
+                        Column(
+                            modifier = if (isCompactPhone) {
+                                Modifier.width(dayColumnWidth)
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                Modifier.weight(1f)
                             },
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isToday) MaterialTheme.colorScheme.primary else Color.Transparent
-                                ),
-                            contentAlignment = Alignment.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = d.dayOfMonth.toString(),
-                                fontSize = 12.sp,
-                                fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Medium,
+                                text = dayLabel(d.dayOfWeek),
+                                fontSize = 11.sp,
                                 color = if (isToday) {
-                                    MaterialTheme.colorScheme.onPrimary
+                                    MaterialTheme.colorScheme.primary
                                 } else {
-                                    MaterialTheme.colorScheme.onSurface
+                                    MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                             )
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isToday) MaterialTheme.colorScheme.primary else Color.Transparent
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = d.dayOfMonth.toString(),
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isToday) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -790,14 +929,14 @@ private fun WeekChildTimetableView(
 
             HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
 
-            // 24h vertical timetable
+            // 24h vertical timetable with sticky left hour axis
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(scrollState),
             ) {
-                // Left time axis
+                // Sticky left time axis
                 Column(modifier = Modifier.width(timeAxisWidth)) {
                     for (h in 0 until 24) {
                         Box(
@@ -816,120 +955,424 @@ private fun WeekChildTimetableView(
                     }
                 }
 
-                // 7 day columns
-                days.forEachIndexed { idx, day ->
-                    val dayBlocks = blocks.filter { it.date == day }
-                    val isToday = day == today
-
-                    if (idx > 0) {
-                        VerticalDivider(
-                            modifier = Modifier.height(hourHeight * 24),
-                            thickness = 0.5.dp,
-                            color = dividerColor.copy(alpha = 0.6f),
-                        )
-                    }
-
-                    BoxWithConstraints(
-                        modifier = Modifier
+                // 7 day columns (horizontally scrollable strip on compact phones, full-width on wide Pads)
+                Row(
+                    modifier = if (isCompactPhone) {
+                        Modifier
                             .weight(1f)
-                            .height(hourHeight * 24)
-                            .background(
-                                if (isToday) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.03f)
-                                } else {
-                                    Color.Transparent
-                                }
-                            ),
-                    ) {
-                        // Subtle hour grid lines
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            for (h in 0 until 24) {
-                                Box(
-                                    modifier = Modifier
-                                        .height(hourHeight)
-                                        .fillMaxWidth(),
-                                ) {
-                                    if (h > 0) {
-                                        HorizontalDivider(
-                                            thickness = 0.5.dp,
-                                            color = dividerColor.copy(alpha = 0.45f),
-                                        )
+                            .horizontalScroll(horizontalScrollState)
+                    } else {
+                        Modifier.weight(1f)
+                    },
+                ) {
+                    days.forEachIndexed { idx, day ->
+                        val dayBlocks = blocks.filter { it.date == day }
+                        val isToday = day == today
+
+                        if (idx > 0) {
+                            VerticalDivider(
+                                modifier = Modifier.height(hourHeight * 24),
+                                thickness = 0.5.dp,
+                                color = dividerColor.copy(alpha = 0.6f),
+                            )
+                        }
+
+                        BoxWithConstraints(
+                            modifier = (if (isCompactPhone) {
+                                Modifier.width(dayColumnWidth)
+                            } else {
+                                Modifier.weight(1f)
+                            })
+                                .height(hourHeight * 24)
+                                .background(
+                                    if (isToday) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.03f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                ),
+                        ) {
+                            // Subtle hour grid lines
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                for (h in 0 until 24) {
+                                    Box(
+                                        modifier = Modifier
+                                            .height(hourHeight)
+                                            .fillMaxWidth(),
+                                    ) {
+                                        if (h > 0) {
+                                            HorizontalDivider(
+                                                thickness = 0.5.dp,
+                                                color = dividerColor.copy(alpha = 0.45f),
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        // Render overlapping child task blocks side-by-side in lanes
-                        dayBlocks.forEach { block ->
-                            val colCount = block.columnCount.coerceAtLeast(1)
-                            val colIndex = block.columnIndex.coerceIn(0, colCount - 1)
-                            val colWidth = maxWidth / colCount
-                            val xOffset = colWidth * colIndex
-                            val topDp = hourHeight * (block.startMinuteOfDay / 60f)
-                            val heightDp = (hourHeight * ((block.endMinuteOfDay - block.startMinuteOfDay) / 60f))
-                                .coerceAtLeast(22.dp)
+                            // Render overlapping child task blocks side-by-side in lanes
+                            dayBlocks.forEach { block ->
+                                val colCount = block.columnCount.coerceAtLeast(1)
+                                val colIndex = block.columnIndex.coerceIn(0, colCount - 1)
+                                val colWidth = maxWidth / colCount
+                                val xOffset = colWidth * colIndex
+                                val topDp = hourHeight * (block.startMinuteOfDay / 60f)
+                                val heightDp = (hourHeight * ((block.endMinuteOfDay - block.startMinuteOfDay) / 60f))
+                                    .coerceAtLeast(22.dp)
 
-                            val shape = RoundedCornerShape(
-                                topStart = if (block.continuesFromPrevDay) 0.dp else 6.dp,
-                                bottomStart = if (block.continuesFromPrevDay) 0.dp else 6.dp,
-                                topEnd = if (block.continuesToNextDay) 0.dp else 6.dp,
-                                bottomEnd = if (block.continuesToNextDay) 0.dp else 6.dp,
-                            )
-                            val hPadStart = if (block.continuesFromPrevDay && colIndex == 0) 0.dp else 1.5.dp
-                            val hPadEnd = if (block.continuesToNextDay && colIndex == colCount - 1) 0.dp else 1.5.dp
-                            val accent = Color(block.colorHex)
-
-                            Box(
-                                modifier = Modifier
-                                    .offset(x = xOffset, y = topDp)
-                                    .width(colWidth)
-                                    .height(heightDp)
-                                    .padding(start = hPadStart, end = hPadEnd, top = 1.dp, bottom = 1.dp)
-                                    .clip(shape)
-                                    .background(accent.copy(alpha = 0.16f))
-                                    .border(0.9.dp, accent.copy(alpha = 0.5f), shape)
-                                    .clickable { onOpenItem(block.childItem) }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                            ) {
-                                Text(
-                                    text = block.childItem.title,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 10.sp,
-                                    lineHeight = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
+                                val shape = RoundedCornerShape(
+                                    topStart = if (block.continuesFromPrevDay) 0.dp else 6.dp,
+                                    bottomStart = if (block.continuesFromPrevDay) 0.dp else 6.dp,
+                                    topEnd = if (block.continuesToNextDay) 0.dp else 6.dp,
+                                    bottomEnd = if (block.continuesToNextDay) 0.dp else 6.dp,
                                 )
+                                val hPadStart = if (block.continuesFromPrevDay && colIndex == 0) 0.dp else 1.5.dp
+                                val hPadEnd = if (block.continuesToNextDay && colIndex == colCount - 1) 0.dp else 1.5.dp
+                                val accent = accessibleAccentColor(block.colorHex)
+
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = xOffset, y = topDp)
+                                        .width(colWidth)
+                                        .height(heightDp)
+                                        .padding(start = hPadStart, end = hPadEnd, top = 1.dp, bottom = 1.dp)
+                                        .clip(shape)
+                                        .background(accent.copy(alpha = 0.16f))
+                                        .border(0.9.dp, accent.copy(alpha = 0.5f), shape)
+                                        .clickable { onOpenItem(block.childItem) }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = block.childItem.title,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 10.sp,
+                                        lineHeight = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
-                        }
 
-                        // Subtle current-time indicator on today's column
-                        if (isToday) {
-                            val nowTop = hourHeight * (nowMinutes / 60f)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .offset(y = (nowTop - 3.dp).coerceAtLeast(0.dp)),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(
+                            // Subtle current-time indicator on today's column
+                            if (isToday) {
+                                val nowTop = hourHeight * (nowMinutes / 60f)
+                                Row(
                                     modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(1.5.dp)
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)),
-                                )
+                                        .fillMaxWidth()
+                                        .offset(y = (nowTop - 3.dp).coerceAtLeast(0.dp)),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(1.5.dp)
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)),
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DayScheduleSheetContent(
+    schedule: DaySchedule,
+    onOpenItem: (TodoItem) -> Unit,
+    onClose: () -> Unit,
+) {
+    val today = remember { LocalDate.now() }
+    val isToday = schedule.date == today
+    val dateTitle = "${schedule.date.year} 年 ${schedule.date.monthValue} 月 ${schedule.date.dayOfMonth} 日 · ${dayLabel(schedule.date.dayOfWeek)}"
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = AppSpacing.lg),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+            ) {
+                Text(
+                    text = dateTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (isToday) {
+                    AppSoftBadge(text = tr("calendar.today", "今天"))
+                }
+            }
+            IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = tr("action.close", "关闭"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        )
+
+        if (schedule.isEmpty) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = AppSpacing.xl),
+                contentAlignment = Alignment.Center,
+            ) {
+                AppEmptyState(
+                    icon = Icons.Outlined.EventNote,
+                    title = tr("calendar.day_empty", "当天暂无日程安排"),
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
+            ) {
+                if (schedule.parentEntries.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                        ) {
+                            Text(
+                                text = "日程任务",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            AppSoftBadge(text = schedule.parentEntries.size.toString())
+                        }
+
+                        schedule.parentEntries.forEach { entry ->
+                            val accent = accessibleAccentColor(entry.colorHex)
+                            val isDone = entry.item.status == TaskStatus.COMPLETED
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .border(
+                                        0.5.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                        MaterialTheme.shapes.medium,
+                                    )
+                                    .clickable { onOpenItem(entry.item) },
+                                shape = MaterialTheme.shapes.medium,
+                                color = cardSurfaceColor(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = AppSpacing.md, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(4.dp)
+                                            .height(32.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(accent),
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = entry.item.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (isDone) {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val metaText = if (entry.isMultiDay) {
+                                            "${entry.startDate.monthValue}/${entry.startDate.dayOfMonth} – ${entry.endDate.monthValue}/${entry.endDate.dayOfMonth} · 跨天日程"
+                                        } else {
+                                            formatParentSingleDayMeta(entry.item)
+                                        }
+                                        Text(
+                                            text = metaText,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = accent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (isDone) {
+                                        AppSoftBadge(text = tr("todo.completed_section", "已完成"))
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (schedule.childEntries.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                        ) {
+                            Text(
+                                text = "时段安排",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            AppSoftBadge(text = schedule.childEntries.size.toString())
+                        }
+
+                        schedule.childEntries.forEach { entry ->
+                            val accent = accessibleAccentColor(entry.rootColorHex)
+                            val isDone = entry.childItem.status == TaskStatus.COMPLETED
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.medium)
+                                    .border(
+                                        0.5.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                        MaterialTheme.shapes.medium,
+                                    )
+                                    .clickable { onOpenItem(entry.childItem) },
+                                shape = MaterialTheme.shapes.medium,
+                                color = cardSurfaceColor(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = AppSpacing.md, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(accent),
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = entry.childItem.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (isDone) {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                                        ) {
+                                            Text(
+                                                text = formatChildScheduleTime(entry),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = accent,
+                                                maxLines = 1,
+                                            )
+                                            entry.parentItem?.let { parent ->
+                                                Text(
+                                                    text = "· ${parent.title}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (isDone) {
+                                        AppSoftBadge(text = tr("todo.completed_section", "已完成"))
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatParentSingleDayMeta(
+    item: TodoItem,
+    zone: ZoneId = ZoneId.systemDefault(),
+): String {
+    val startMs = item.startAtMillis ?: return "当天"
+    val sTime = Instant.ofEpochMilli(startMs).atZone(zone).toLocalTime()
+    val endMs = item.endAtMillis
+    val startStr = "%02d:%02d".format(sTime.hour, sTime.minute)
+    if (endMs != null && endMs > startMs) {
+        val eTime = Instant.ofEpochMilli(endMs).atZone(zone).toLocalTime()
+        val endStr = "%02d:%02d".format(eTime.hour, eTime.minute)
+        return "$startStr – $endStr"
+    }
+    return if (sTime.hour == 0 && sTime.minute == 0) "全天" else startStr
+}
+
+private fun formatMinuteOfDay(minute: Int): String {
+    val clamped = minute.coerceIn(0, 24 * 60)
+    return "%02d:%02d".format(clamped / 60, clamped % 60)
+}
+
+private fun formatChildScheduleTime(entry: DayChildEntry): String {
+    return when {
+        entry.continuesFromPrevDay && entry.continuesToNextDay -> "00:00 – 24:00"
+        entry.continuesFromPrevDay -> "00:00 – ${formatMinuteOfDay(entry.endMinuteOfDay)}"
+        entry.continuesToNextDay -> "${formatMinuteOfDay(entry.startMinuteOfDay)} – 24:00"
+        entry.endMinuteOfDay > entry.startMinuteOfDay ->
+            "${formatMinuteOfDay(entry.startMinuteOfDay)} – ${formatMinuteOfDay(entry.endMinuteOfDay)}"
+        else -> formatMinuteOfDay(entry.startMinuteOfDay)
     }
 }
 

@@ -20,11 +20,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
@@ -32,9 +35,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -55,20 +56,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bh2xol.todo.core.i18n.LocalI18n
 import com.bh2xol.todo.core.i18n.tr
 import com.bh2xol.todo.core.model.OutlineNode
 import com.bh2xol.todo.core.model.Priority
 import com.bh2xol.todo.core.model.TaskStatus
 import com.bh2xol.todo.core.model.TimeConstraintValidator
 import com.bh2xol.todo.core.model.TodoItem
+import com.bh2xol.todo.core.theme.accessibleAccentColor
+import com.bh2xol.todo.core.ui.AppAlertDialog
+import com.bh2xol.todo.core.ui.AppDropdownMenu
 import com.bh2xol.todo.core.ui.AppSoftBadge
 import com.bh2xol.todo.core.ui.AppSpacing
 import com.bh2xol.todo.core.ui.AppTimeFormatter
+import com.bh2xol.todo.core.ui.LocalIsCompactPhone
+import com.bh2xol.todo.core.ui.cardSurfaceColor
 import com.bh2xol.todo.feature.rail.PriorityFlagIcon
 import kotlinx.coroutines.delay
 
@@ -105,10 +113,15 @@ fun IdeaOutlinePane(
     onPickAttachment: (TodoItem) -> Unit,
     onOpenAttachment: (String) -> Unit,
     onRemoveAttachment: (TodoItem, String) -> Unit,
+    onToggleCompleteSubtask: (TodoItem) -> Unit = { onUpdateItem(it.toggleComplete()) },
+    onMoveSubtask: (firstId: String, secondId: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val outlineNodes = remember(rootItem.id, allItems) {
         TimeConstraintValidator.buildOutline(rootItem.id, allItems)
+    }
+    val siblingsByParent = remember(outlineNodes) {
+        outlineNodes.groupBy { it.item.parentId }
     }
 
     var titleDraft by remember(rootItem.id) { mutableStateOf(rootItem.title) }
@@ -174,7 +187,10 @@ fun IdeaOutlinePane(
     var editingSubtask by remember { mutableStateOf<TodoItem?>(null) }
     var editingSubtaskTitle by remember { mutableStateOf("") }
 
-    val horizontalPad = if (isCompactPhone) AppSpacing.pagePadPhone else AppSpacing.pagePadPad
+    val compactPhone = LocalIsCompactPhone.current || isCompactPhone
+    val horizontalPad = if (compactPhone) AppSpacing.pagePadPhone else AppSpacing.pagePadPad
+    val rootAccent = accessibleAccentColor(rootItem.colorHex)
+    val cardBg = cardSurfaceColor()
 
     Surface(
         modifier = modifier.fillMaxHeight(),
@@ -190,17 +206,18 @@ fun IdeaOutlinePane(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
                 ) {
                     IconButton(onClick = onClosePane) {
                         Icon(
-                            imageVector = if (isCompactPhone) {
+                            imageVector = if (compactPhone) {
                                 Icons.AutoMirrored.Filled.ArrowBack
                             } else {
                                 Icons.Default.Close
                             },
-                            contentDescription = if (isCompactPhone) {
+                            contentDescription = if (compactPhone) {
                                 tr("action.back", "返回")
                             } else {
                                 tr("action.close", "关闭")
@@ -208,6 +225,12 @@ fun IdeaOutlinePane(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(rootAccent),
+                    )
                     Text(
                         text = if (rootItem.isNoteMode) {
                             tr("todo.note_mode", "笔记")
@@ -216,6 +239,8 @@ fun IdeaOutlinePane(
                         },
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (rootItem.isPinned) {
                         AppSoftBadge(text = tr("action.pin", "置顶"))
@@ -230,7 +255,7 @@ fun IdeaOutlinePane(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (!isCompactPhone) {
+                    if (!compactPhone) {
                         IconButton(onClick = onToggleFullscreen) {
                             Icon(
                                 imageVector = if (isFullscreen) {
@@ -248,7 +273,7 @@ fun IdeaOutlinePane(
                         IconButton(onClick = { showPriorityMenu = true }) {
                             PriorityFlagIcon(priority = rootItem.priority, size = 20.dp)
                         }
-                        DropdownMenu(
+                        AppDropdownMenu(
                             expanded = showPriorityMenu,
                             onDismissRequest = { showPriorityMenu = false },
                         ) {
@@ -283,7 +308,7 @@ fun IdeaOutlinePane(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        DropdownMenu(
+                        AppDropdownMenu(
                             expanded = showMoreMenu,
                             onDismissRequest = { showMoreMenu = false },
                         ) {
@@ -394,7 +419,7 @@ fun IdeaOutlinePane(
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text(tr("todo.save_template", "存为模板")) },
+                                text = { Text(tr("todo.save_template", "存为常用")) },
                                 onClick = {
                                     showMoreMenu = false
                                     onSaveTemplate(currentDraftItem())
@@ -493,7 +518,7 @@ fun IdeaOutlinePane(
                                     if (hasDate) {
                                         MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
                                     } else {
-                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                        cardBg
                                     },
                                 )
                                 .clickable { onPickDateFor(currentDraftItem()) }
@@ -526,7 +551,7 @@ fun IdeaOutlinePane(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                    .background(cardBg)
                                     .clickable { showTagDialog = true }
                                     .padding(horizontal = 9.dp, vertical = 5.dp),
                             ) {
@@ -651,10 +676,25 @@ fun IdeaOutlinePane(
                     }
 
                     items(outlineNodes, key = { it.item.id }) { node ->
+                        val siblings = siblingsByParent[node.item.parentId].orEmpty()
+                        val siblingIdx = siblings.indexOfFirst { it.item.id == node.item.id }
+                        val prevSibling = if (siblingIdx > 0 && canSwapVisualOrder(siblings[siblingIdx - 1].item, node.item)) {
+                            siblings[siblingIdx - 1].item
+                        } else {
+                            null
+                        }
+                        val nextSibling = if (siblingIdx in 0 until siblings.lastIndex && canSwapVisualOrder(siblings[siblingIdx + 1].item, node.item)) {
+                            siblings[siblingIdx + 1].item
+                        } else {
+                            null
+                        }
+
                         OutlineNodeRow(
                             node = node,
+                            isCompactPhone = compactPhone,
                             use24Hour = use24Hour,
-                            onToggle = { onUpdateItem(node.item.toggleComplete()) },
+                            accentColor = rootAccent,
+                            onToggle = { onToggleCompleteSubtask(node.item) },
                             onEditTitle = {
                                 editingSubtask = node.item
                                 editingSubtaskTitle = node.item.title
@@ -675,6 +715,8 @@ fun IdeaOutlinePane(
                                     ),
                                 )
                             },
+                            onMoveUp = prevSibling?.let { prev -> { onMoveSubtask(prev.id, node.item.id) } },
+                            onMoveDown = nextSibling?.let { next -> { onMoveSubtask(node.item.id, next.id) } },
                             onDelete = { onDeleteItem(node.item.id) },
                         )
                     }
@@ -690,7 +732,7 @@ fun IdeaOutlinePane(
     // Add subtask / nested child dialog
     if (newChildForParentId != null) {
         val isRootChild = newChildForParentId == rootItem.id
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = {
                 newChildForParentId = null
                 newChildTitle = ""
@@ -742,7 +784,7 @@ fun IdeaOutlinePane(
 
     // Edit subtask title dialog
     editingSubtask?.let { target ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = {
                 editingSubtask = null
                 editingSubtaskTitle = ""
@@ -791,7 +833,7 @@ fun IdeaOutlinePane(
 
     // Share format dialog
     if (showShareDialog) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showShareDialog = false },
             title = { Text(tr("action.share", "分享")) },
             text = { Text(tr("todo.share_prompt", "选择分享方式")) },
@@ -823,7 +865,7 @@ fun IdeaOutlinePane(
         var tagInput by remember(rootItem.id, showTagDialog) {
             mutableStateOf(rootItem.tags.joinToString(", "))
         }
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showTagDialog = false },
             title = { Text(tr("todo.edit_tags", "编辑标签")) },
             text = {
@@ -872,7 +914,7 @@ private fun AttachmentChip(
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .background(cardSurfaceColor())
             .clickable(onClick = onOpen)
             .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -912,33 +954,45 @@ private fun AttachmentChip(
 @Composable
 private fun OutlineNodeRow(
     node: OutlineNode,
+    isCompactPhone: Boolean,
     use24Hour: Boolean,
+    accentColor: Color,
     onToggle: () -> Unit,
     onEditTitle: () -> Unit,
     onAddSubChild: () -> Unit,
     onPickDate: () -> Unit,
     onCyclePriority: () -> Unit,
+    onMoveUp: (() -> Unit)?,
+    onMoveDown: (() -> Unit)?,
     onDelete: () -> Unit,
 ) {
     val item = node.item
     val isDone = item.status.isDoneOrAbandoned
+    var showRowMenu by remember { mutableStateOf(false) }
+    val isEnglish = LocalI18n.current.pack?.locale?.startsWith("en", ignoreCase = true) == true
+    val moveUpLabel = tr("todo.move_up", if (isEnglish) "Move up" else "上移")
+    val moveDownLabel = tr("todo.move_down", if (isEnglish) "Move down" else "下移")
+    val priorityLabel = tr("todo.priority", if (isEnglish) "Priority" else "优先级")
+    val indentDp = (minOf(node.depth, 3) * (if (isCompactPhone) 12 else 18)).dp
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = (node.depth * 18).dp)
+            .padding(start = indentDp)
             .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .background(cardSurfaceColor())
             .padding(start = 2.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(
             checked = isDone,
             onCheckedChange = { onToggle() },
+            modifier = Modifier.size(if (isCompactPhone) 36.dp else 40.dp),
         )
         Text(
             text = node.numberLabel,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+            color = accentColor,
             modifier = Modifier.padding(end = 6.dp),
         )
         Column(
@@ -971,39 +1025,150 @@ private fun OutlineNodeRow(
                 )
             }
         }
-        IconButton(onClick = onCyclePriority, modifier = Modifier.size(30.dp)) {
-            PriorityFlagIcon(priority = item.priority, size = 15.dp)
+        if (isCompactPhone) {
+            if (item.priority != Priority.NONE) {
+                PriorityFlagIcon(
+                    priority = item.priority,
+                    size = 14.dp,
+                    modifier = Modifier.padding(end = 2.dp),
+                )
+            }
+        } else {
+            IconButton(onClick = onCyclePriority, modifier = Modifier.size(30.dp)) {
+                PriorityFlagIcon(priority = item.priority, size = 15.dp)
+            }
+            IconButton(onClick = onPickDate, modifier = Modifier.size(30.dp)) {
+                Icon(
+                    imageVector = Icons.Default.DateRange,
+                    contentDescription = tr("date.time", "时间"),
+                    tint = if (item.startAtMillis != null || item.endAtMillis != null) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                    },
+                    modifier = Modifier.size(15.dp),
+                )
+            }
         }
-        IconButton(onClick = onPickDate, modifier = Modifier.size(30.dp)) {
-            Icon(
-                imageVector = Icons.Default.DateRange,
-                contentDescription = tr("date.time", "时间"),
-                tint = if (item.startAtMillis != null || item.endAtMillis != null) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                },
-                modifier = Modifier.size(15.dp),
-            )
-        }
-        IconButton(onClick = onAddSubChild, modifier = Modifier.size(30.dp)) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = tr("todo.add_child_task", "添加下级任务"),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                modifier = Modifier.size(15.dp),
-            )
-        }
-        IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
-            Icon(
-                imageVector = Icons.Default.DeleteOutline,
-                contentDescription = tr("action.delete", "删除"),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                modifier = Modifier.size(15.dp),
-            )
+        Box {
+            IconButton(
+                onClick = { showRowMenu = true },
+                modifier = Modifier.size(if (isCompactPhone) 32.dp else 30.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = tr("action.more", "更多"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            AppDropdownMenu(
+                expanded = showRowMenu,
+                onDismissRequest = { showRowMenu = false },
+            ) {
+                if (isCompactPhone) {
+                    DropdownMenuItem(
+                        leadingIcon = { PriorityFlagIcon(priority = item.priority, size = 18.dp) },
+                        text = { Text(priorityLabel) },
+                        onClick = {
+                            showRowMenu = false
+                            onCyclePriority()
+                        },
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.DateRange,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        text = { Text(tr("action.set_date", "日期")) },
+                        onClick = {
+                            showRowMenu = false
+                            onPickDate()
+                        },
+                    )
+                }
+                DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    text = { Text(tr("todo.add_child_task", "添加下级任务")) },
+                    onClick = {
+                        showRowMenu = false
+                        onAddSubChild()
+                    },
+                )
+                if (onMoveUp != null || onMoveDown != null) {
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.ArrowUpward,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        text = { Text(moveUpLabel) },
+                        enabled = onMoveUp != null,
+                        onClick = {
+                            showRowMenu = false
+                            onMoveUp?.invoke()
+                        },
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.ArrowDownward,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        text = { Text(moveDownLabel) },
+                        enabled = onMoveDown != null,
+                        onClick = {
+                            showRowMenu = false
+                            onMoveDown?.invoke()
+                        },
+                    )
+                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = AppSpacing.xs),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                )
+                DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = tr("action.delete", "删除"),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                    onClick = {
+                        showRowMenu = false
+                        onDelete()
+                    },
+                )
+            }
         }
     }
 }
+
+private fun canSwapVisualOrder(a: TodoItem, b: TodoItem): Boolean =
+    a.status.isDoneOrAbandoned == b.status.isDoneOrAbandoned &&
+        a.isPinned == b.isPinned &&
+        a.priority == b.priority
 
 private fun formatRangeSummary(
     item: TodoItem,

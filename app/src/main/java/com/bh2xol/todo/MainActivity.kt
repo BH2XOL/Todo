@@ -18,8 +18,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.DrawerValue
@@ -31,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -84,6 +89,8 @@ import com.bh2xol.todo.core.theme.ThemeBackgroundContainer
 import com.bh2xol.todo.core.theme.ThemeStore
 import com.bh2xol.todo.core.theme.TodoAppTheme
 import com.bh2xol.todo.core.ui.AppTimeFormatter
+import com.bh2xol.todo.core.ui.LocalAppSnackbarHostState
+import com.bh2xol.todo.core.ui.LocalIsCompactPhone
 import com.bh2xol.todo.feature.assistant.AssistantConfigStore
 import com.bh2xol.todo.feature.assistant.AssistantScreen
 import com.bh2xol.todo.feature.assistant.ChatMessage
@@ -317,7 +324,7 @@ fun TodoRootApp() {
                         } ?: error("无法写入文件")
                     }
                 }
-                res.onSuccess { showToast("语言模板已导出") }
+                res.onSuccess { showToast("语言示例已导出") }
                     .onFailure { err -> showToast("导出失败：${err.message}") }
             }
         }
@@ -350,13 +357,13 @@ fun TodoRootApp() {
                     val res = withContext(Dispatchers.IO) {
                         ctx.contentResolver.openInputStream(uri)?.use { stream ->
                             pluginManager.importPluginZip(stream)
-                        } ?: Result.failure(IllegalStateException("无法读取插件包"))
+                        } ?: Result.failure(IllegalStateException("无法读取扩展包"))
                     }
                     res.onSuccess { m ->
                         plugins = pluginManager.listPlugins()
-                        showToast("已安装插件「${m.name}」")
+                        showToast("已安装扩展「${m.name}」")
                     }.onFailure { e ->
-                        showToast("插件导入失败：${e.message}")
+                        showToast("扩展导入失败：${e.message}")
                     }
                 }
                 ImportKind.LANGUAGE_JSON -> {
@@ -454,7 +461,11 @@ fun TodoRootApp() {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val isWidePad = maxWidth >= 600.dp
 
-                    val moduleBody: @Composable (Modifier) -> Unit = { bodyMod ->
+                    CompositionLocalProvider(
+                        LocalIsCompactPhone provides !isWidePad,
+                        LocalAppSnackbarHostState provides snackbarHostState,
+                    ) {
+                        val moduleBody: @Composable (Modifier) -> Unit = { bodyMod ->
                         when (selectedModule) {
                             NavModule.TODO -> {
                                 TodoWorkspaceContent(
@@ -649,7 +660,7 @@ fun TodoRootApp() {
                                 onDisableAllPlugins = {
                                     pluginManager.disableAllPlugins()
                                     plugins = pluginManager.listPlugins()
-                                    showToast("已禁用全部扩展插件")
+                                    showToast("已停用全部扩展")
                                 },
                                 onUninstallPlugin = { id ->
                                     pluginManager.uninstallPlugin(id)
@@ -773,8 +784,17 @@ fun TodoRootApp() {
                                 drawerState = drawerState,
                                 modifier = Modifier.padding(innerPadding),
                                 drawerContent = {
-                                    ModalDrawerSheet(modifier = Modifier.width(284.dp)) {
-                                        Column(modifier = Modifier.padding(12.dp)) {
+                                    ModalDrawerSheet(
+                                        modifier = Modifier.width(284.dp),
+                                        drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        drawerTonalElevation = 0.dp,
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxHeight()
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(12.dp),
+                                        ) {
                                             Text(
                                                 text = i18n.tr("nav.todo", activePack),
                                                 style = MaterialTheme.typography.titleMedium,
@@ -789,6 +809,15 @@ fun TodoRootApp() {
                                                         setSelectedModule(mod)
                                                         scope.launch { drawerState.close() }
                                                     },
+                                                    colors = NavigationDrawerItemDefaults.colors(
+                                                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                                        unselectedContainerColor = Color.Transparent,
+                                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        unselectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                                    ),
+                                                    modifier = Modifier.height(46.dp),
                                                 )
                                             }
                                             if (selectedModule == NavModule.TODO) {
@@ -840,7 +869,9 @@ fun TodoRootApp() {
                                                             dataVersion++
                                                         }
                                                     },
-                                                    modifier = Modifier.weight(1f),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(280.dp),
                                                 )
                                             }
                                         }
@@ -855,7 +886,7 @@ fun TodoRootApp() {
                                         title = { Text(i18n.tr("nav.${selectedModule.key}", activePack)) },
                                         navigationIcon = {
                                             IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                                Icon(Icons.Default.Menu, contentDescription = "菜单")
+                                                Icon(Icons.Default.Menu, contentDescription = i18n.tr("action.menu", activePack))
                                             }
                                         },
                                     )
@@ -865,6 +896,7 @@ fun TodoRootApp() {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

@@ -1,8 +1,12 @@
 package com.bh2xol.todo.feature.countdown
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,10 +27,18 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Celebration
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,7 +55,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,12 +64,14 @@ import androidx.compose.ui.unit.sp
 import com.bh2xol.todo.core.i18n.tr
 import com.bh2xol.todo.core.model.CountdownItem
 import com.bh2xol.todo.core.model.DefaultParentPalette
+import com.bh2xol.todo.core.theme.accessibleAccentColor
 import com.bh2xol.todo.core.ui.AppEmptyState
 import com.bh2xol.todo.core.ui.AppPageHeader
 import com.bh2xol.todo.core.ui.AppSoftBadge
 import com.bh2xol.todo.core.ui.AppSpacing
+import com.bh2xol.todo.core.ui.LocalIsCompactPhone
+import com.bh2xol.todo.core.ui.cardSurfaceColor
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 @Composable
@@ -68,6 +84,9 @@ fun CountdownScreen(
     var showEditor by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<CountdownItem?>(null) }
     var deletingItem by remember { mutableStateOf<CountdownItem?>(null) }
+
+    val isCompactPhone = LocalIsCompactPhone.current
+    val pagePad = if (isCompactPhone) AppSpacing.pagePadPhone else AppSpacing.pagePadPad
 
     val today = LocalDate.now()
     val sortedCountdowns = remember(countdowns) {
@@ -87,10 +106,11 @@ fun CountdownScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(AppSpacing.lg),
+            .padding(pagePad),
     ) {
         AppPageHeader(
             title = tr("countdown.title", "纪念日"),
+            hideTitleOnCompactPhone = true,
             actions = {
                 FilledTonalButton(
                     onClick = ::openCreate,
@@ -103,7 +123,7 @@ fun CountdownScreen(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("新建纪念日")
+                    Text(tr("countdown.add", "新建纪念日"))
                 }
             },
         )
@@ -118,7 +138,7 @@ fun CountdownScreen(
                 AppEmptyState(
                     icon = Icons.Outlined.Event,
                     title = "暂无纪念日",
-                    subtitle = "记录重要日子，静待每一个值得期待的时刻",
+                    subtitle = tr("countdown.empty", "记录值得期待的日子"),
                     action = {
                         FilledTonalButton(
                             onClick = ::openCreate,
@@ -126,7 +146,7 @@ fun CountdownScreen(
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("新建纪念日")
+                            Text(tr("countdown.add", "新建纪念日"))
                         }
                     },
                 )
@@ -180,12 +200,12 @@ fun CountdownScreen(
                         deletingItem = null
                     },
                 ) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
+                    Text(tr("action.delete", "删除"), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deletingItem = null }) {
-                    Text("取消")
+                    Text(tr("action.cancel", "取消"))
                 }
             },
         )
@@ -200,27 +220,66 @@ private fun CountdownCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val isCompactPhone = LocalIsCompactPhone.current
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val rawTarget = LocalDate.ofEpochDay(item.targetDateEpochDay)
-    val effectiveTarget = if (item.repeatYearly) {
-        var next = rawTarget.withYear(today.year)
-        if (next.isBefore(today)) next = next.plusYears(1)
-        next
-    } else {
-        rawTarget
+    val metrics = remember(item.targetDateEpochDay, item.repeatYearly, today) {
+        CountdownUtils.computeMetrics(item, today)
     }
-    val diff = ChronoUnit.DAYS.between(today, effectiveTarget)
-    val accent = Color(item.colorHex)
+    val accent = accessibleAccentColor(item.colorHex)
+    val cardPad = if (isCompactPhone) AppSpacing.md else AppSpacing.lg
+
+    val kindIcon = when (metrics.kind) {
+        CountdownKind.UPCOMING -> Icons.Rounded.Schedule
+        CountdownKind.TODAY -> Icons.Rounded.Celebration
+        CountdownKind.PAST -> Icons.Rounded.History
+    }
+    val kindBadgeText = when (metrics.kind) {
+        CountdownKind.UPCOMING -> "倒数日"
+        CountdownKind.TODAY -> tr("countdown.today_badge", "就是今天")
+        CountdownKind.PAST -> "正数日"
+    }
+    val kindBadgeContainer = when (metrics.kind) {
+        CountdownKind.UPCOMING -> accent.copy(alpha = 0.14f)
+        CountdownKind.TODAY -> accent.copy(alpha = 0.18f)
+        CountdownKind.PAST -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+    }
+    val kindBadgeContent = when (metrics.kind) {
+        CountdownKind.UPCOMING, CountdownKind.TODAY -> accent
+        CountdownKind.PAST -> MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    val iconTint = when (metrics.kind) {
+        CountdownKind.UPCOMING, CountdownKind.TODAY -> accent
+        CountdownKind.PAST -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val surfaceColor = when (metrics.kind) {
+        CountdownKind.UPCOMING -> cardSurfaceColor()
+        CountdownKind.TODAY -> cardSurfaceColor(
+            baseColor = lerp(MaterialTheme.colorScheme.surfaceContainerLow, accent, 0.08f),
+        )
+        CountdownKind.PAST -> cardSurfaceColor(
+            baseColor = MaterialTheme.colorScheme.surfaceContainer,
+        )
+    }
+    val borderStroke = when (metrics.kind) {
+        CountdownKind.UPCOMING -> BorderStroke(1.dp, accent.copy(alpha = 0.24f))
+        CountdownKind.TODAY -> BorderStroke(1.5.dp, accent.copy(alpha = 0.65f))
+        CountdownKind.PAST -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+    }
+
+    val daysLeftTemplate = tr("countdown.days_left", "还有 %d 天")
+    val daysAgoTemplate = tr("countdown.days_ago", "已过去 %d 天")
+    val todayLabel = tr("countdown.today_badge", "就是今天")
 
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = surfaceColor,
+        border = borderStroke,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(AppSpacing.lg),
+                .padding(cardPad),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -231,6 +290,12 @@ private fun CountdownCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
                 ) {
+                    Icon(
+                        imageVector = kindIcon,
+                        contentDescription = kindBadgeText,
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp),
+                    )
                     Text(
                         text = item.title,
                         style = MaterialTheme.typography.titleMedium,
@@ -242,8 +307,8 @@ private fun CountdownCard(
                     )
                     if (item.isPinned) {
                         AppSoftBadge(
-                            text = "置顶",
-                            containerColor = accent.copy(alpha = 0.12f),
+                            text = tr("action.pin", "置顶"),
+                            containerColor = accent.copy(alpha = 0.14f),
                             contentColor = accent,
                         )
                     }
@@ -265,7 +330,12 @@ private fun CountdownCard(
                         onDismissRequest = { menuExpanded = false },
                     ) {
                         DropdownMenuItem(
-                            text = { Text(if (item.isPinned) "取消置顶" else "置顶") },
+                            text = {
+                                Text(
+                                    if (item.isPinned) tr("action.unpin", "取消置顶")
+                                    else tr("action.pin", "置顶"),
+                                )
+                            },
                             leadingIcon = {
                                 Icon(Icons.Outlined.PushPin, contentDescription = null, modifier = Modifier.size(18.dp))
                             },
@@ -285,7 +355,7 @@ private fun CountdownCard(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+                            text = { Text(tr("action.delete", "删除"), color = MaterialTheme.colorScheme.error) },
                             leadingIcon = {
                                 Icon(
                                     Icons.Outlined.Delete,
@@ -305,73 +375,108 @@ private fun CountdownCard(
 
             Spacer(Modifier.height(AppSpacing.xs))
 
-            Text(
-                text = effectiveTarget.toString() + if (item.repeatYearly) " · 每年循环" else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+            ) {
+                AppSoftBadge(
+                    text = kindBadgeText,
+                    containerColor = kindBadgeContainer,
+                    contentColor = kindBadgeContent,
+                )
+                Text(
+                    text = CountdownUtils.formatDisplayDate(metrics.effectiveTargetDate) +
+                        if (item.repeatYearly) " · 每年循环" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
 
-            Spacer(Modifier.height(AppSpacing.lg))
+            Spacer(Modifier.height(AppSpacing.md))
 
-            when {
-                diff == 0L -> {
-                    Text(
-                        text = "就是今天",
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = accent,
-                    )
+            when (metrics.kind) {
+                CountdownKind.TODAY -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Celebration,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Text(
+                            text = todayLabel,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accent,
+                        )
+                    }
                 }
-                diff > 0L -> {
+                CountdownKind.UPCOMING -> {
+                    val (prefix, suffix) = CountdownUtils.splitDayTemplate(daysLeftTemplate)
                     Row(
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        if (prefix.isNotEmpty()) {
+                            Text(
+                                text = prefix,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                        }
                         Text(
-                            text = "还有",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 4.dp),
-                        )
-                        Text(
-                            text = diff.toString(),
+                            text = metrics.absoluteDays.toString(),
                             fontSize = 32.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = accent,
                             lineHeight = 36.sp,
                         )
-                        Text(
-                            text = "天",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 4.dp),
-                        )
+                        if (suffix.isNotEmpty()) {
+                            Text(
+                                text = suffix,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                        }
                     }
                 }
-                else -> {
+                CountdownKind.PAST -> {
+                    val (prefix, suffix) = CountdownUtils.splitDayTemplate(daysAgoTemplate)
                     Row(
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        if (prefix.isNotEmpty()) {
+                            Text(
+                                text = prefix,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                        }
                         Text(
-                            text = "已过去",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 4.dp),
-                        )
-                        Text(
-                            text = (-diff).toString(),
+                            text = metrics.absoluteDays.toString(),
                             fontSize = 32.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             lineHeight = 36.sp,
                         )
-                        Text(
-                            text = "天",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 4.dp),
-                        )
+                        if (suffix.isNotEmpty()) {
+                            Text(
+                                text = suffix,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -379,6 +484,7 @@ private fun CountdownCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun CountdownEditorDialog(
     initial: CountdownItem?,
@@ -386,20 +492,21 @@ private fun CountdownEditorDialog(
     onDismiss: () -> Unit,
     onConfirm: (CountdownItem) -> Unit,
 ) {
+    val today = remember { LocalDate.now() }
     var title by remember(initial) { mutableStateOf(initial?.title.orEmpty()) }
-    var dateInput by remember(initial) {
+    var selectedDate by remember(initial) {
         mutableStateOf(
-            initial?.let { LocalDate.ofEpochDay(it.targetDateEpochDay).toString() }
-                ?: LocalDate.now().plusDays(30).toString(),
+            initial?.let { LocalDate.ofEpochDay(it.targetDateEpochDay) }
+                ?: today.plusDays(30),
         )
     }
     var repeatYearly by remember(initial) { mutableStateOf(initial?.repeatYearly ?: false) }
     var titleError by remember(initial) { mutableStateOf(false) }
-    var dateError by remember(initial) { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "新建纪念日" else "编辑纪念日") },
+        title = { Text(if (initial == null) tr("countdown.add", "新建纪念日") else "编辑纪念日") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
                 OutlinedTextField(
@@ -419,23 +526,74 @@ private fun CountdownEditorDialog(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
-                    value = dateInput,
-                    onValueChange = {
-                        dateInput = it
-                        if (dateError) dateError = false
-                    },
-                    label = { Text("目标日期") },
-                    placeholder = { Text("2026-10-01") },
-                    singleLine = true,
-                    isError = dateError,
-                    supportingText = if (dateError) {
-                        { Text("请输入正确日期，例如 2026-10-01") }
-                    } else {
-                        null
-                    },
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable { showDatePicker = true },
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppSpacing.md, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CalendarMonth,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "目标日期",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = CountdownUtils.formatDisplayDate(selectedDate),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = "选择日期",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                )
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                ) {
+                    val quickOptions = listOf(
+                        tr("date.today", "今天") to today,
+                        "+7天" to today.plusDays(7),
+                        "+30天" to today.plusDays(30),
+                        "+1年" to today.plusYears(1),
+                    )
+                    quickOptions.forEach { (label, date) ->
+                        FilterChip(
+                            selected = selectedDate == date,
+                            onClick = { selectedDate = date },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -456,32 +614,58 @@ private fun CountdownEditorDialog(
             TextButton(
                 onClick = {
                     val trimmedTitle = title.trim()
-                    val parsedDate = runCatching { LocalDate.parse(dateInput.trim()) }.getOrNull()
                     titleError = trimmedTitle.isBlank()
-                    dateError = parsedDate == null
-                    if (titleError || dateError || parsedDate == null) return@TextButton
+                    if (titleError) return@TextButton
 
                     val updated = initial?.copy(
                         title = trimmedTitle,
-                        targetDateEpochDay = parsedDate.toEpochDay(),
+                        targetDateEpochDay = selectedDate.toEpochDay(),
                         repeatYearly = repeatYearly,
                     ) ?: CountdownItem(
                         id = UUID.randomUUID().toString(),
                         title = trimmedTitle,
-                        targetDateEpochDay = parsedDate.toEpochDay(),
+                        targetDateEpochDay = selectedDate.toEpochDay(),
                         repeatYearly = repeatYearly,
                         colorHex = DefaultParentPalette.nextForCount(existingCount),
                     )
                     onConfirm(updated)
                 },
             ) {
-                Text("保存")
+                Text(tr("action.save", "保存"))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消")
+                Text(tr("action.cancel", "取消"))
             }
         },
     )
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = CountdownUtils.localDateToPickerMillis(selectedDate),
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            selectedDate = CountdownUtils.pickerMillisToLocalDate(millis)
+                        }
+                        showDatePicker = false
+                    },
+                ) {
+                    Text(tr("action.confirm", "确定"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text(tr("action.cancel", "取消"))
+                }
+            },
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
 }

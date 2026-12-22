@@ -35,6 +35,33 @@ data class WeekChildBlock(
     val columnCount: Int = 1,
 )
 
+data class DayParentEntry(
+    val item: TodoItem,
+    val startDate: LocalDate,
+    val endDate: LocalDate,
+    val colorHex: Long,
+    val isMultiDay: Boolean,
+)
+
+data class DayChildEntry(
+    val childItem: TodoItem,
+    val parentItem: TodoItem?,
+    val rootColorHex: Long,
+    val startMinuteOfDay: Int,
+    val endMinuteOfDay: Int,
+    val continuesFromPrevDay: Boolean,
+    val continuesToNextDay: Boolean,
+)
+
+data class DaySchedule(
+    val date: LocalDate,
+    val parentEntries: List<DayParentEntry>,
+    val childEntries: List<DayChildEntry>,
+) {
+    val isEmpty: Boolean
+        get() = parentEntries.isEmpty() && childEntries.isEmpty()
+}
+
 /**
  * Pure projection engine for Year / Month / Week calendar views:
  * - Year: marks all dates covered by parent tasks in one uniform color + counts busy days.
@@ -144,6 +171,83 @@ object CalendarProjection {
             }
         }
         return assignColumnsPerDay(rawBlocks)
+    }
+
+    fun buildDaySchedule(
+        date: LocalDate,
+        allItems: List<TodoItem>,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): DaySchedule {
+        val byId = allItems.associateBy { it.id }
+        val activeItems = allItems.filter { it.status != TaskStatus.ABANDONED }
+
+        val parentEntries = activeItems
+            .filter { it.parentId == null && it.startAtMillis != null }
+            .mapNotNull { parent ->
+                val sDate = Instant.ofEpochMilli(parent.startAtMillis!!).atZone(zone).toLocalDate()
+                val eDate = Instant.ofEpochMilli(parent.endAtMillis ?: parent.startAtMillis)
+                    .atZone(zone)
+                    .toLocalDate()
+                    .let { if (it.isBefore(sDate)) sDate else it }
+                if (date.isBefore(sDate) || date.isAfter(eDate)) {
+                    null
+                } else {
+                    DayParentEntry(
+                        item = parent,
+                        startDate = sDate,
+                        endDate = eDate,
+                        colorHex = parent.colorHex,
+                        isMultiDay = eDate.isAfter(sDate),
+                    )
+                }
+            }
+            .sortedWith(
+                compareBy<DayParentEntry> { it.item.status.isDoneOrAbandoned }
+                    .thenByDescending { it.item.priority.rank }
+                    .thenBy { it.startDate }
+                    .thenBy { it.item.sortOrder }
+                    .thenBy { it.item.id }
+            )
+
+        val childEntries = activeItems
+            .filter { it.parentId != null && it.startAtMillis != null }
+            .mapNotNull { child ->
+                val sZdt = Instant.ofEpochMilli(child.startAtMillis!!).atZone(zone)
+                val eZdt = Instant.ofEpochMilli(child.endAtMillis ?: child.startAtMillis).atZone(zone)
+                val sDate = sZdt.toLocalDate()
+                val eDate = if (eZdt.toLocalDate().isBefore(sDate)) sDate else eZdt.toLocalDate()
+                if (date.isBefore(sDate) || date.isAfter(eDate)) {
+                    null
+                } else {
+                    val startMin = if (date == sDate) sZdt.toLocalTime().toMinuteOfDay() else 0
+                    val endMin = if (date == eDate) {
+                        eZdt.toLocalTime().toMinuteOfDay().coerceAtLeast(startMin)
+                    } else {
+                        24 * 60
+                    }
+                    DayChildEntry(
+                        childItem = child,
+                        parentItem = byId[child.parentId],
+                        rootColorHex = resolveRootColor(child, byId),
+                        startMinuteOfDay = startMin,
+                        endMinuteOfDay = endMin,
+                        continuesFromPrevDay = date.isAfter(sDate),
+                        continuesToNextDay = date.isBefore(eDate),
+                    )
+                }
+            }
+            .sortedWith(
+                compareBy<DayChildEntry> { it.startMinuteOfDay }
+                    .thenBy { it.endMinuteOfDay }
+                    .thenBy { it.childItem.sortOrder }
+                    .thenBy { it.childItem.id }
+            )
+
+        return DaySchedule(
+            date = date,
+            parentEntries = parentEntries,
+            childEntries = childEntries,
+        )
     }
 
     fun startOfWeek(date: LocalDate, firstDayOfWeek: DayOfWeek = DayOfWeek.MONDAY): LocalDate {

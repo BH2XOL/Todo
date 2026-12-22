@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,14 +29,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,17 +74,28 @@ import com.bh2xol.todo.core.model.TimeValidationResult
 import com.bh2xol.todo.core.model.TodoFolder
 import com.bh2xol.todo.core.model.TodoItem
 import com.bh2xol.todo.core.theme.LocalTodoThemePack
+import com.bh2xol.todo.core.ui.AppAlertDialog
+import com.bh2xol.todo.core.ui.AppDropdownMenu
 import com.bh2xol.todo.core.ui.AppEmptyState
 import com.bh2xol.todo.core.ui.AppPageHeader
+import com.bh2xol.todo.core.ui.AppSoftBadge
 import com.bh2xol.todo.core.ui.AppSpacing
 import com.bh2xol.todo.core.ui.AppTimeFormatter
+import com.bh2xol.todo.core.ui.LocalAppSnackbarHostState
+import com.bh2xol.todo.core.ui.LocalIsCompactPhone
+import com.bh2xol.todo.core.ui.cardSurfaceColor
+import com.bh2xol.todo.core.ui.showUndoSnackbar
 import com.bh2xol.todo.feature.rail.CalendarGridIcon
 import com.bh2xol.todo.feature.rail.InboxBoxIcon
 import com.bh2xol.todo.feature.rail.TodayCalendarIcon
+import kotlinx.coroutines.launch
 import java.io.File
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -222,7 +235,7 @@ fun TodoDirectoryPane(
     }
 
     if (showCreateFolder) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = {
                 showCreateFolder = false
                 newFolderName = ""
@@ -263,7 +276,7 @@ fun TodoDirectoryPane(
     }
 
     renameTarget?.let { target ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = {
                 renameTarget = null
                 renameDraft = ""
@@ -303,7 +316,7 @@ fun TodoDirectoryPane(
     }
 
     deleteTarget?.let { target ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { deleteTarget = null },
             title = { Text(tr("todo.delete_folder", "删除清单")) },
             text = { Text("确定要删除清单「${target.name}」吗？") },
@@ -400,7 +413,7 @@ private fun DirectoryFolderRow(
                         modifier = Modifier.size(16.dp),
                     )
                 }
-                DropdownMenu(
+                AppDropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
                 ) {
@@ -438,6 +451,7 @@ private fun DirectoryFolderRow(
  * - On compact phones, opening a task displays IdeaOutlinePane full-screen.
  * - On tablets/pads, displays a resizable split view with a draggable divider.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TodoWorkspaceContent(
     repository: TodoRepository,
@@ -460,8 +474,15 @@ fun TodoWorkspaceContent(
 ) {
     val context = LocalContext.current
     val tokens = LocalTodoThemePack.current.tokens
-    val cardOpacity = tokens.cardOpacity.coerceIn(0.4f, 1f)
     val cardSpacing = tokens.cardSpacingDp.coerceIn(4, 24).dp
+    val compactPhone = LocalIsCompactPhone.current || isCompactPhone
+    val snackbarHostState = LocalAppSnackbarHostState.current
+    val coroutineScope = rememberCoroutineScope()
+
+    val todoModuleTitle = tr("nav.todo", "待办")
+    val undoLabel = tr("action.undo", "撤销")
+    val completedSnackbarTpl = tr("todo.completed_snackbar", "已完成「%s」")
+    val deletedSnackbarTpl = tr("todo.deleted_snackbar", "已删除「%s」")
 
     var isDetailFullscreen by remember { mutableStateOf(false) }
     var detailFraction by remember(defaultDetailFraction) {
@@ -512,11 +533,12 @@ fun TodoWorkspaceContent(
         selectedRootId?.let { id -> allItems.firstOrNull { it.id == id } }
     }
 
-    fun saveWithValidation(item: TodoItem) {
-        when (val res = repository.saveItem(item)) {
+    fun saveWithValidation(item: TodoItem): Boolean {
+        return when (val res = repository.saveItem(item)) {
             is SaveItemResult.Success -> {
                 timeError = null
                 onItemsChanged()
+                true
             }
             is SaveItemResult.InvalidTime -> {
                 timeError = when (res.reason) {
@@ -526,19 +548,41 @@ fun TodoWorkspaceContent(
                     is TimeValidationResult.ParentShrinkConflict -> "缩短时间后与现有子任务时间冲突"
                     TimeValidationResult.Valid -> null
                 }
+                false
+            }
+        }
+    }
+
+    fun toggleCompleteWithUndo(beforeItem: TodoItem) {
+        val updated = beforeItem.toggleComplete()
+        if (saveWithValidation(updated) && updated.status == TaskStatus.COMPLETED && snackbarHostState != null) {
+            val msg = formatSnackbarMessage(completedSnackbarTpl, beforeItem.title)
+            coroutineScope.launch {
+                snackbarHostState.showUndoSnackbar(
+                    message = msg,
+                    actionLabel = undoLabel,
+                    onUndo = {
+                        repository.saveItem(beforeItem)
+                        onItemsChanged()
+                    },
+                )
             }
         }
     }
 
     fun submitQuickInput() {
-        val title = quickInput.trim()
-        if (title.isEmpty()) return
+        val raw = quickInput.trim()
+        if (raw.isEmpty()) return
+        val parsed = TodoQuickAddParser.parse(raw)
         val parentCount = allItems.count { it.parentId == null }
         val created = TodoItem(
             id = UUID.randomUUID().toString(),
             folderId = selectedFolderId,
-            title = title,
+            title = parsed.title,
             colorHex = DefaultParentPalette.nextForCount(parentCount),
+            startAtMillis = parsed.startAtMillis,
+            endAtMillis = parsed.endAtMillis,
+            tags = parsed.tags,
         )
         saveWithValidation(created)
         quickInput = ""
@@ -590,36 +634,46 @@ fun TodoWorkspaceContent(
         }
     }
 
-    val showOnlyDetail = selectedRoot != null && (isCompactPhone || isDetailFullscreen)
+    val showOnlyDetail = selectedRoot != null && (compactPhone || isDetailFullscreen)
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val totalWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-        val pagePadding = if (isCompactPhone) AppSpacing.pagePadPhone else AppSpacing.pagePadPad
+        val pagePadding = if (compactPhone) AppSpacing.pagePadPhone else AppSpacing.pagePadPad
 
         Row(modifier = Modifier.fillMaxSize()) {
             if (!showOnlyDetail) {
                 Column(
                     modifier = Modifier
-                        .weight(if (selectedRoot != null && !isCompactPhone) (1f - detailFraction) else 1f)
+                        .weight(if (selectedRoot != null && !compactPhone) (1f - detailFraction) else 1f)
                         .fillMaxHeight()
-                        .padding(horizontal = pagePadding, vertical = AppSpacing.lg),
+                        .padding(
+                            horizontal = pagePadding,
+                            vertical = if (compactPhone) AppSpacing.sm else AppSpacing.lg,
+                        ),
                 ) {
                     val subtitleText = if (activeItems.isNotEmpty()) {
                         "${activeItems.size}"
                     } else {
                         null
                     }
+                    val compactHeaderSubtitle = when {
+                        !compactPhone -> subtitleText
+                        folderTitle == todoModuleTitle -> subtitleText
+                        activeItems.isNotEmpty() -> "$folderTitle · ${activeItems.size}"
+                        else -> folderTitle
+                    }
                     AppPageHeader(
                         title = folderTitle,
-                        subtitle = subtitleText,
+                        subtitle = compactHeaderSubtitle,
+                        hideTitleOnCompactPhone = true,
                     )
 
                     // Airy quick-add input card
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = cardOpacity),
+                        color = cardSurfaceColor(),
                     ) {
                         Row(
                             modifier = Modifier
@@ -678,6 +732,52 @@ fun TodoWorkspaceContent(
                         }
                     }
 
+                    val quickPreview = remember(quickInput) {
+                        if (quickInput.isBlank()) null else TodoQuickAddParser.parse(quickInput)
+                    }
+                    if (quickPreview != null && (quickPreview.startAtMillis != null || quickPreview.tags.isNotEmpty())) {
+                        Spacer(Modifier.height(AppSpacing.xs))
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = AppSpacing.xs),
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                        ) {
+                            quickPreview.startAtMillis?.let { startMs ->
+                                val dateLabel = formatQuickPreviewDate(
+                                    startAtMillis = startMs,
+                                    hasTime = quickPreview.hasTime,
+                                    use24Hour = use24Hour,
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DateRange,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = dateLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            quickPreview.tags.forEach { tag ->
+                                AppSoftBadge(text = "#$tag")
+                            }
+                        }
+                    }
+
                     Spacer(Modifier.height(AppSpacing.lg))
 
                     if (activeItems.isEmpty() && doneItems.isEmpty()) {
@@ -712,7 +812,7 @@ fun TodoWorkspaceContent(
                                         onSelectRootId(item.id)
                                         timeError = null
                                     },
-                                    onCompleteGreen = { saveWithValidation(item.toggleComplete()) },
+                                    onCompleteGreen = { toggleCompleteWithUndo(item) },
                                     onRequestMove = { moveTargetItem = item },
                                     onRequestDelete = { deleteTargetId = item.id },
                                     onRequestDate = { quickDateItem = item },
@@ -759,7 +859,7 @@ fun TodoWorkspaceContent(
                                                 onSelectRootId(item.id)
                                                 timeError = null
                                             },
-                                            onCompleteGreen = { saveWithValidation(item.toggleComplete()) },
+                                            onCompleteGreen = { toggleCompleteWithUndo(item) },
                                             onRequestMove = { moveTargetItem = item },
                                             onRequestDelete = { deleteTargetId = item.id },
                                             onRequestDate = { quickDateItem = item },
@@ -805,7 +905,7 @@ fun TodoWorkspaceContent(
                     rootItem = selectedRoot,
                     allItems = allItems,
                     isFullscreen = isDetailFullscreen,
-                    isCompactPhone = isCompactPhone,
+                    isCompactPhone = compactPhone,
                     use24Hour = use24Hour,
                     timeErrorBanner = timeError,
                     onToggleFullscreen = { isDetailFullscreen = !isDetailFullscreen },
@@ -834,7 +934,7 @@ fun TodoWorkspaceContent(
                     onSaveTemplate = { item ->
                         repository.duplicateSubtree(
                             rootId = item.id,
-                            titleTransform = { "[模板] $it" },
+                            titleTransform = { "[常用] $it" },
                         )
                         onItemsChanged()
                     },
@@ -856,6 +956,11 @@ fun TodoWorkspaceContent(
                             ),
                         )
                     },
+                    onToggleCompleteSubtask = { subItem -> toggleCompleteWithUndo(subItem) },
+                    onMoveSubtask = { firstId, secondId ->
+                        repository.swapSubtaskSortOrder(firstId, secondId)
+                        onItemsChanged()
+                    },
                     modifier = Modifier.weight(if (showOnlyDetail) 1f else detailFraction),
                 )
             }
@@ -864,7 +969,7 @@ fun TodoWorkspaceContent(
 
     // Move task dialog
     moveTargetItem?.let { target ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { moveTargetItem = null },
             title = { Text(tr("action.move", "移动")) },
             text = {
@@ -902,13 +1007,19 @@ fun TodoWorkspaceContent(
 
     // Delete confirmation dialog
     deleteTargetId?.let { targetId ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { deleteTargetId = null },
             title = { Text(tr("action.delete", "删除")) },
             text = { Text("删除后将一并移除所有子任务，确定继续吗？") },
             confirmButton = {
                 TextButton(
                     onClick = {
+                        val target = allItems.firstOrNull { it.id == targetId }
+                        val snapshot = if (target != null) {
+                            listOf(target) + TimeConstraintValidator.collectDescendants(target.id, allItems)
+                        } else {
+                            emptyList()
+                        }
                         repository.deleteItemCascade(targetId)
                         if (selectedRootId == targetId) {
                             onSelectRootId(null)
@@ -916,6 +1027,19 @@ fun TodoWorkspaceContent(
                         }
                         deleteTargetId = null
                         onItemsChanged()
+                        if (target != null && snackbarHostState != null) {
+                            val msg = formatSnackbarMessage(deletedSnackbarTpl, target.title)
+                            coroutineScope.launch {
+                                snackbarHostState.showUndoSnackbar(
+                                    message = msg,
+                                    actionLabel = undoLabel,
+                                    onUndo = {
+                                        repository.restoreItemSubtree(snapshot)
+                                        onItemsChanged()
+                                    },
+                                )
+                            }
+                        }
                     },
                 ) {
                     Text(tr("action.delete", "删除"), color = MaterialTheme.colorScheme.error)
@@ -977,5 +1101,26 @@ fun TodoWorkspaceContent(
                 )
             },
         )
+    }
+}
+
+private fun formatSnackbarMessage(template: String, title: String): String {
+    val cleanTitle = title.trim()
+    return runCatching { template.format(cleanTitle) }
+        .getOrElse { template.replace("%s", cleanTitle) }
+}
+
+private fun formatQuickPreviewDate(
+    startAtMillis: Long,
+    hasTime: Boolean,
+    use24Hour: Boolean,
+    zone: ZoneId = ZoneId.systemDefault(),
+): String {
+    return if (hasTime) {
+        AppTimeFormatter.formatDateTime(startAtMillis, use24Hour, zone)
+    } else {
+        DateTimeFormatter.ofPattern("MM-dd", Locale.getDefault())
+            .withZone(zone)
+            .format(Instant.ofEpochMilli(startAtMillis))
     }
 }

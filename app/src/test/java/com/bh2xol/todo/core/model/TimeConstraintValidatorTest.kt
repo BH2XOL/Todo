@@ -145,6 +145,76 @@ class TimeConstraintValidatorTest {
         assertNull(restarted.completedAtMillis)
     }
 
+    @Test
+    fun `swapping subtask sortOrder reorders outline numbers within same priority bucket`() {
+        val root = item(id = "root")
+        val s1 = item(id = "s1", parentId = "root", sortOrder = 0)
+        val s2 = item(id = "s2", parentId = "root", sortOrder = 1)
+        val s3 = item(id = "s3", parentId = "root", sortOrder = 2)
+
+        val initialOutline = TimeConstraintValidator.buildOutline("root", listOf(root, s1, s2, s3))
+        assertEquals(
+            listOf("s1" to "1", "s2" to "2", "s3" to "3"),
+            initialOutline.map { it.item.id to it.numberLabel },
+        )
+
+        val swappedS1 = s1.copy(sortOrder = 1)
+        val swappedS2 = s2.copy(sortOrder = 0)
+        val reorderedOutline = TimeConstraintValidator.buildOutline("root", listOf(root, swappedS1, swappedS2, s3))
+        assertEquals(
+            listOf("s2" to "1", "s1" to "2", "s3" to "3"),
+            reorderedOutline.map { it.item.id to it.numberLabel },
+        )
+    }
+
+    @Test
+    fun `sortByPriority preserves active-pinned-priority precedence over sortOrder`() {
+        val activeLowLate = item(id = "low", sortOrder = 0, priority = Priority.LOW)
+        val activeHighEarly = item(id = "high", sortOrder = 5, priority = Priority.HIGH)
+        val pinnedNone = item(id = "pinned", sortOrder = 10, priority = Priority.NONE).copy(isPinned = true)
+        val completedHigh = item(id = "done", sortOrder = 0, priority = Priority.HIGH).toggleComplete(nowMillis = 500L)
+
+        val sorted = TimeConstraintValidator.sortByPriority(
+            listOf(activeLowLate, completedHigh, activeHighEarly, pinnedNone),
+        )
+        assertEquals(listOf("pinned", "high", "low", "done"), sorted.map { it.id })
+    }
+
+    @Test
+    fun `swapping grandchild sortOrder updates nested outline numbering cleanly`() {
+        val root = item(id = "root")
+        val child = item(id = "c1", parentId = "root", sortOrder = 0)
+        val grandA = item(id = "g1", parentId = "c1", sortOrder = 0)
+        val grandB = item(id = "g2", parentId = "c1", sortOrder = 1)
+
+        val before = TimeConstraintValidator.buildOutline("root", listOf(root, child, grandA, grandB))
+        assertEquals(
+            listOf("c1" to "1", "g1" to "1.1", "g2" to "1.2"),
+            before.map { it.item.id to it.numberLabel },
+        )
+
+        val after = TimeConstraintValidator.buildOutline(
+            "root",
+            listOf(root, child, grandA.copy(sortOrder = 1), grandB.copy(sortOrder = 0)),
+        )
+        assertEquals(
+            listOf("c1" to "1", "g2" to "1.1", "g1" to "1.2"),
+            after.map { it.item.id to it.numberLabel },
+        )
+    }
+
+    @Test
+    fun `collectDescendants gathers full subtree for cascade delete snapshot restore`() {
+        val root = item(id = "root")
+        val c1 = item(id = "c1", parentId = "root")
+        val c2 = item(id = "c2", parentId = "root")
+        val g1 = item(id = "g1", parentId = "c1")
+        val other = item(id = "other")
+
+        val descendants = TimeConstraintValidator.collectDescendants("root", listOf(root, c1, c2, g1, other))
+        assertEquals(setOf("c1", "c2", "g1"), descendants.map { it.id }.toSet())
+    }
+
     private fun item(
         id: String,
         parentId: String? = null,

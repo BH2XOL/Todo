@@ -5,6 +5,7 @@ import com.bh2xol.todo.core.model.TodoFolder
 import com.bh2xol.todo.core.model.TodoItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -213,5 +214,96 @@ class CalendarProjectionTest {
 
         val blocks = CalendarProjection.childBlocksForWeek(LocalDate.of(2026, 7, 6), items, zone)
         assertEquals(listOf("p_active"), blocks.map { it.childItem.id })
+    }
+
+    @Test
+    fun `buildDaySchedule returns parent tasks, child time ranges with parent context, and cross-day flags`() {
+        val multiDayParent = TodoItem(
+            id = "p_multi",
+            folderId = TodoFolder.ID_INBOX,
+            title = "年度发布会",
+            colorHex = 0xFF0B57D0,
+            startAtMillis = millis(2026, 8, 10, 9, 0),
+            endAtMillis = millis(2026, 8, 12, 18, 0),
+        )
+        val singleDayParent = TodoItem(
+            id = "p_single",
+            folderId = TodoFolder.ID_INBOX,
+            title = "晨会",
+            colorHex = 0xFF1E8E3E,
+            startAtMillis = millis(2026, 8, 11, 8, 30),
+            endAtMillis = millis(2026, 8, 11, 9, 30),
+        )
+        val crossDayChild = TodoItem(
+            id = "c_cross",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "p_multi",
+            title = "彩排准备",
+            colorHex = 0xFF888888,
+            startAtMillis = millis(2026, 8, 10, 20, 0),
+            endAtMillis = millis(2026, 8, 11, 11, 15),
+        )
+        val grandChild = TodoItem(
+            id = "gc_1",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "c_cross",
+            title = "调试音频",
+            colorHex = 0xFF777777,
+            startAtMillis = millis(2026, 8, 11, 14, 0),
+            endAtMillis = millis(2026, 8, 11, 15, 30),
+        )
+        val abandonedChild = TodoItem(
+            id = "c_abandoned",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "p_multi",
+            title = "已放弃环节",
+            status = TaskStatus.ABANDONED,
+            startAtMillis = millis(2026, 8, 11, 16, 0),
+            endAtMillis = millis(2026, 8, 11, 17, 0),
+        )
+        val items = listOf(multiDayParent, singleDayParent, crossDayChild, grandChild, abandonedChild)
+
+        val day11 = CalendarProjection.buildDaySchedule(LocalDate.of(2026, 8, 11), items, zone)
+        assertFalse(day11.isEmpty)
+        assertEquals(listOf("p_multi", "p_single"), day11.parentEntries.map { it.item.id })
+        assertTrue(day11.parentEntries.first { it.item.id == "p_multi" }.isMultiDay)
+        assertFalse(day11.parentEntries.first { it.item.id == "p_single" }.isMultiDay)
+
+        assertEquals(listOf("c_cross", "gc_1"), day11.childEntries.map { it.childItem.id })
+        val crossEntry = day11.childEntries[0]
+        assertTrue(crossEntry.continuesFromPrevDay)
+        assertFalse(crossEntry.continuesToNextDay)
+        assertEquals(0, crossEntry.startMinuteOfDay)
+        assertEquals(11 * 60 + 15, crossEntry.endMinuteOfDay)
+        assertEquals("p_multi", crossEntry.parentItem?.id)
+        assertEquals(0xFF0B57D0, crossEntry.rootColorHex)
+
+        val grandEntry = day11.childEntries[1]
+        assertFalse(grandEntry.continuesFromPrevDay)
+        assertFalse(grandEntry.continuesToNextDay)
+        assertEquals(14 * 60, grandEntry.startMinuteOfDay)
+        assertEquals(15 * 60 + 30, grandEntry.endMinuteOfDay)
+        assertEquals("c_cross", grandEntry.parentItem?.id)
+        assertEquals(0xFF0B57D0, grandEntry.rootColorHex)
+
+        val emptyDay = CalendarProjection.buildDaySchedule(LocalDate.of(2026, 8, 15), items, zone)
+        assertTrue(emptyDay.isEmpty)
+        assertTrue(emptyDay.parentEntries.isEmpty())
+        assertTrue(emptyDay.childEntries.isEmpty())
+
+        // Verify unscheduled day returns null parentItem cleanly when parent is missing
+        val orphanChild = TodoItem(
+            id = "orphan",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "missing_parent",
+            title = "独立子任务",
+            colorHex = 0xFF6750A4,
+            startAtMillis = millis(2026, 8, 20, 10, 0),
+        )
+        val day20 = CalendarProjection.buildDaySchedule(LocalDate.of(2026, 8, 20), listOf(orphanChild), zone)
+        assertEquals(1, day20.childEntries.size)
+        assertNull(day20.childEntries[0].parentItem)
+        assertEquals(10 * 60, day20.childEntries[0].startMinuteOfDay)
+        assertEquals(10 * 60, day20.childEntries[0].endMinuteOfDay)
     }
 }

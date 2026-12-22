@@ -197,6 +197,86 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
     }
 
     /**
+     * Restore a previously deleted item subtree (root + descendants) in parent-before-child order,
+     * preserving original IDs, parent links, tags, attachments, and sortOrder.
+     */
+    fun restoreItemSubtree(items: List<TodoItem>) {
+        if (items.isEmpty()) return
+        val validFolderIds = listFolders(includeHidden = true).map { it.id }.toSet()
+        val ordered = sortItemsTopologically(items).filter { it.folderId in validFolderIds }
+        if (ordered.isEmpty()) return
+
+        val db = dbHelper.writableDatabase
+        db.beginTransaction()
+        try {
+            ordered.forEach { item ->
+                upsertRow("todo_items", item.id, item.toValues(), db)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /**
+     * Swap the visual order of two sibling items (typically subtasks sharing the same parentId).
+     * Normalizes all siblings' `sortOrder` sequentially so reordering works even when initial sortOrders are all 0.
+     */
+    fun swapSubtaskSortOrder(
+        firstId: String,
+        secondId: String,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        if (firstId == secondId) return
+        val all = listAllItems()
+        val first = all.firstOrNull { it.id == firstId } ?: return
+        val second = all.firstOrNull { it.id == secondId } ?: return
+        if (first.parentId != second.parentId) return
+        if (first.parentId == null && first.folderId != second.folderId) return
+
+        val siblings = TimeConstraintValidator.sortByPriority(
+            all.filter {
+                it.parentId == first.parentId &&
+                    (first.parentId != null || it.folderId == first.folderId)
+            }
+        ).toMutableList()
+
+        val idxA = siblings.indexOfFirst { it.id == firstId }
+        val idxB = siblings.indexOfFirst { it.id == secondId }
+        if (idxA < 0 || idxB < 0) return
+
+        val tmp = siblings[idxA]
+        siblings[idxA] = siblings[idxB]
+        siblings[idxB] = tmp
+
+        reorderSubtasks(siblings.map { it.id }, nowMillis = nowMillis)
+    }
+
+    /**
+     * Persist sequential `sortOrder` (`0, 1, 2, ...`) for [orderedIds] inside a single transaction.
+     */
+    fun reorderSubtasks(
+        orderedIds: List<String>,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        if (orderedIds.isEmpty()) return
+        val db = dbHelper.writableDatabase
+        db.beginTransaction()
+        try {
+            orderedIds.forEachIndexed { index, id ->
+                val cv = ContentValues().apply {
+                    put("sort_order", index)
+                    put("updated_at_millis", nowMillis)
+                }
+                db.update("todo_items", cv, "id = ?", arrayOf(id))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /**
      * Re-activate completed repeating tasks once the effective date rolls past their completion period.
      * Kept for backward compatibility; delegates to [rolloverRepeatingTasks].
      */
