@@ -85,6 +85,55 @@ class TimeConstraintValidatorTest {
     }
 
     @Test
+    fun `single-point subtask cannot exceed parent end time`() {
+        val root = item(id = "root", start = 1000L, end = 5000L)
+        val map = listOf(root).associateBy { it.id }
+
+        val res = TimeConstraintValidator.validateAgainstAncestors(
+            parentId = "root",
+            startAtMillis = 6000L,
+            endAtMillis = null,
+            itemsById = map,
+        )
+        assertTrue(res is TimeValidationResult.EndsAfterParent)
+        assertEquals(6000L, (res as TimeValidationResult.EndsAfterParent).childEndAtMillis)
+    }
+
+    @Test
+    fun `shrinking parent detects single-point child exceeding new end time`() {
+        val root = item(id = "root", start = 1000L, end = 5000L)
+        val pointChild = item(id = "p1", parentId = "root", start = 4500L, end = null)
+
+        val res = TimeConstraintValidator.validateParentTimeChange(
+            parentId = "root",
+            newStartAtMillis = 1000L,
+            newEndAtMillis = 4000L,
+            allItems = listOf(root, pointChild),
+        )
+        assertTrue(res is TimeValidationResult.ParentShrinkConflict)
+        assertEquals(listOf("p1"), (res as TimeValidationResult.ParentShrinkConflict).conflictingChildIds)
+    }
+
+    @Test
+    fun `findRootId walks up ancestors and guards against cycles`() {
+        val root = item(id = "root")
+        val child = item(id = "c1", parentId = "root")
+        val grandchild = item(id = "g1", parentId = "c1")
+        val map = listOf(root, child, grandchild).associateBy { it.id }
+
+        assertEquals("root", TimeConstraintValidator.findRootId("root", map))
+        assertEquals("root", TimeConstraintValidator.findRootId("c1", map))
+        assertEquals("root", TimeConstraintValidator.findRootId("g1", map))
+        assertEquals("missing", TimeConstraintValidator.findRootId("missing", map))
+
+        val cycleA = item(id = "a", parentId = "b")
+        val cycleB = item(id = "b", parentId = "a")
+        val cycleMap = listOf(cycleA, cycleB).associateBy { it.id }
+        val resolved = TimeConstraintValidator.findRootId("a", cycleMap)
+        assertTrue(resolved == "a" || resolved == "b")
+    }
+
+    @Test
     fun `abandon marks abandoned and clicking again restarts active`() {
         val active = item(id = "t1")
         val abandoned = active.toggleAbandon(nowMillis = 2000L)

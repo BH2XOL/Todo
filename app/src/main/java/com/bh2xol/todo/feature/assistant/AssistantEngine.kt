@@ -4,6 +4,7 @@ import com.bh2xol.todo.core.db.SaveItemResult
 import com.bh2xol.todo.core.db.TodoRepository
 import com.bh2xol.todo.core.model.DefaultParentPalette
 import com.bh2xol.todo.core.model.Priority
+import com.bh2xol.todo.core.model.TaskStatus
 import com.bh2xol.todo.core.model.TodoFolder
 import com.bh2xol.todo.core.model.TodoItem
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,12 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.UUID
 
 data class McpToolSpec(
@@ -29,6 +36,12 @@ data class McpToolSpec(
  */
 object AssistantEngine {
 
+    private data class HttpJsonResponse(
+        val statusCode: Int,
+        val json: JSONObject,
+        val sessionId: String?,
+    )
+
     fun composeSystemPrompt(config: AssistantConfig): String {
         val enabledSkills = config.skills.filter { it.enabled && it.content.isNotBlank() }
         if (enabledSkills.isEmpty()) return config.systemPrompt
@@ -40,6 +53,29 @@ object AssistantEngine {
                 appendLine(skill.content)
             }
         }
+    }
+
+    fun parseSseOrJson(raw: String): JSONObject {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return JSONObject()
+
+        val lines = trimmed.lines()
+        val hasSseData = lines.any { it.trimStart().startsWith("data:") }
+        if (hasSseData) {
+            var lastValid: JSONObject? = null
+            for (line in lines) {
+                val stripped = line.trimStart()
+                if (!stripped.startsWith("data:")) continue
+                val payload = stripped.removePrefix("data:").trim()
+                if (payload.isEmpty() || payload == "[DONE]") continue
+                val parsed = runCatching { JSONObject(payload) }.getOrNull()
+                if (parsed != null) {
+                    lastValid = parsed
+                }
+            }
+            if (lastValid != null) return lastValid
+        }
+        return JSONObject(trimmed)
     }
 
     fun buildBuiltInToolSchemas(includeWebSearch: Boolean): JSONArray {
@@ -58,16 +94,48 @@ object AssistantEngine {
                 description = "创建一个主想法/任务，或指定 parentId 创建层级大纲子项",
                 properties = JSONObject()
                     .put("title", JSONObject().put("type", "string").put("description", "任务或子项标题"))
-                    .put("folderId", JSONObject().put("type", "string").put("description", "inbox 或 today"))
+                    .put("folderId", JSONObject().put("type", "string").put("description", "目标文件夹ID，默认 inbox"))
                     .put("parentId", JSONObject().put("type", "string").put("description", "可选父任务ID"))
-                    .put("priority", JSONObject().put("type", "string").put("enum", JSONArray(listOf("HIGH", "MEDIUM", "LOW", "NONE")))),
+                    .put("priority", JSONObject().put("type", "string").put("enum", JSONArray(listOf("HIGH", "MEDIUM", "LOW", "NONE"))))
+                    .put("note", JSONObject().put("type", "string").put("description", "可选备注内容"))
+                    .put(
+                        "tags",
+                        JSONObject()
+                            .put("type", "array")
+                            .put("items", JSONObject().put("type", "string"))
+                            .put("description", "可选标签列表"),
+                    )
+                    .put("startAtIso", JSONObject().put("type", "string").put("description", "可选开始时间（ISO-8601）"))
+                    .put("endAtIso", JSONObject().put("type", "string").put("description", "可选结束时间（ISO-8601）")),
                 required = listOf("title"),
             )
         )
         arr.put(
             toolSpec(
+                name = "update_task",
+                description = "更新指定 ID 任务的标题、备注、优先级或起止时间",
+                properties = JSONObject()
+                    .put("taskId", JSONObject().put("type", "string").put("description", "目标任务ID"))
+                    .put("title", JSONObject().put("type", "string").put("description", "新标题"))
+                    .put("note", JSONObject().put("type", "string").put("description", "新备注"))
+                    .put("priority", JSONObject().put("type", "string").put("enum", JSONArray(listOf("HIGH", "MEDIUM", "LOW", "NONE"))))
+                    .put("startAtIso", JSONObject().put("type", "string").put("description", "新开始时间（ISO-8601）"))
+                    .put("endAtIso", JSONObject().put("type", "string").put("description", "新结束时间（ISO-8601）")),
+                required = listOf("taskId"),
+            )
+        )
+        arr.put(
+            toolSpec(
                 name = "complete_task",
-                description = "将指定 ID 的任务标记为完成",
+                description = "将指定 ID 的任务幂等地标记为已完成",
+                properties = JSONObject().put("taskId", JSONObject().put("type", "string")),
+                required = listOf("taskId"),
+            )
+        )
+        arr.put(
+            toolSpec(
+                name = "delete_task",
+                description = "删除指定 ID 的任务及其子项",
                 properties = JSONObject().put("taskId", JSONObject().put("type", "string")),
                 required = listOf("taskId"),
             )
@@ -116,31 +184,109 @@ object AssistantEngine {
             "create_task" -> {
                 val title = args.optString("title").trim()
                 if (title.isBlank()) return """{"ok":false,"error":"title不能为空"}"""
-                val folderId = args.optString("folderId").ifBlank { TodoFolder.ID_INBOX }
-                val parentId = args.optString("parentId").ifBlank { null }
+
+                val validFolderIds = repository.listFolders(includeHidden = true).map { it.id }.toSet()
+                val requestedFolderId = args.optString("folderId").trim()
+                val safeFolderId = if (requestedFolderId in validFolderIds) {
+                    requestedFolderId
+                } else {
+                    TodoFolder.ID_INBOX
+                }
+
+                val parentId = args.optString("parentId").trim().ifBlank { null }
                 val priority = runCatching { Priority.valueOf(args.optString("priority", "NONE")) }.getOrDefault(Priority.NONE)
+                val note = args.optString("note", "")
+                val tags = parseStringList(args.optJSONArray("tags"))
+                val startParsed = parseIsoToMillis(args.optString("startAtIso").trim())
+                val endParsed = parseIsoToMillis(args.optString("endAtIso").trim())
+
                 val all = repository.listAllItems()
                 val parent = parentId?.let { pid -> all.firstOrNull { it.id == pid } }
+                val resolvedFolderId = parent?.folderId?.takeIf { it in validFolderIds } ?: safeFolderId
+                val startAtMillis = startParsed ?: parent?.startAtMillis
+                val endAtMillis = endParsed ?: parent?.endAtMillis
+                val isRangeMode = startAtMillis != null && endAtMillis != null && endAtMillis > startAtMillis
+
                 val item = TodoItem(
                     id = UUID.randomUUID().toString(),
-                    folderId = parent?.folderId ?: folderId,
-                    parentId = parentId,
+                    folderId = resolvedFolderId,
+                    parentId = parent?.id,
                     title = title,
+                    note = note,
                     priority = priority,
                     colorHex = parent?.colorHex ?: DefaultParentPalette.nextForCount(all.count { it.parentId == null }),
-                    startAtMillis = parent?.startAtMillis,
-                    endAtMillis = parent?.endAtMillis,
+                    startAtMillis = startAtMillis,
+                    endAtMillis = endAtMillis,
+                    isRangeMode = isRangeMode,
+                    tags = tags,
                 )
                 when (val res = repository.saveItem(item)) {
                     is SaveItemResult.Success -> JSONObject().put("ok", true).put("id", res.item.id).toString()
                     is SaveItemResult.InvalidTime -> JSONObject().put("ok", false).put("error", res.reason.toString()).toString()
                 }
             }
-            "complete_task" -> {
-                val taskId = args.optString("taskId")
+            "update_task" -> {
+                val taskId = args.optString("taskId").trim()
                 val target = repository.listAllItems().firstOrNull { it.id == taskId }
                     ?: return """{"ok":false,"error":"未找到任务"}"""
-                repository.saveItem(target.toggleComplete())
+
+                val newTitle = if (args.has("title")) {
+                    args.optString("title").trim().ifBlank { target.title }
+                } else {
+                    target.title
+                }
+                val newNote = if (args.has("note")) args.optString("note", target.note) else target.note
+                val newPriority = if (args.has("priority")) {
+                    runCatching { Priority.valueOf(args.optString("priority")) }.getOrDefault(target.priority)
+                } else {
+                    target.priority
+                }
+                val newStart = if (args.has("startAtIso")) {
+                    parseIsoToMillis(args.optString("startAtIso").trim())
+                } else {
+                    target.startAtMillis
+                }
+                val newEnd = if (args.has("endAtIso")) {
+                    parseIsoToMillis(args.optString("endAtIso").trim())
+                } else {
+                    target.endAtMillis
+                }
+                val updated = target.copy(
+                    title = newTitle,
+                    note = newNote,
+                    priority = newPriority,
+                    startAtMillis = newStart,
+                    endAtMillis = newEnd,
+                    isRangeMode = newStart != null && newEnd != null && newEnd > newStart,
+                    updatedAtMillis = System.currentTimeMillis(),
+                )
+                when (val res = repository.saveItem(updated)) {
+                    is SaveItemResult.Success -> JSONObject().put("ok", true).put("id", res.item.id).toString()
+                    is SaveItemResult.InvalidTime -> JSONObject().put("ok", false).put("error", res.reason.toString()).toString()
+                }
+            }
+            "complete_task" -> {
+                val taskId = args.optString("taskId").trim()
+                val target = repository.listAllItems().firstOrNull { it.id == taskId }
+                    ?: return """{"ok":false,"error":"未找到任务"}"""
+                val now = System.currentTimeMillis()
+                val completed = if (target.status == TaskStatus.COMPLETED) {
+                    target
+                } else {
+                    target.copy(
+                        status = TaskStatus.COMPLETED,
+                        completedAtMillis = now,
+                        updatedAtMillis = now,
+                    )
+                }
+                repository.saveItem(completed)
+                """{"ok":true}"""
+            }
+            "delete_task" -> {
+                val taskId = args.optString("taskId").trim()
+                val target = repository.listAllItems().firstOrNull { it.id == taskId }
+                    ?: return """{"ok":false,"error":"未找到任务"}"""
+                repository.deleteItemCascade(target.id)
                 """{"ok":true}"""
             }
             "web_search" -> {
@@ -157,8 +303,8 @@ object AssistantEngine {
         repository: TodoRepository,
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            require(config.apiKey.isNotBlank()) { "请先在助手设置中填写大模型 API Key" }
-            require(config.apiBaseUrl.isNotBlank()) { "请先配置 API Base URL" }
+            require(config.apiKey.isNotBlank()) { "请先在助手设置中填写访问密钥" }
+            require(config.apiBaseUrl.isNotBlank()) { "请先在助手设置中填写服务地址" }
 
             // Fetch remote MCP tool definitions (Streamable HTTP / JSON-RPC)
             val mcpTools = config.mcpServers
@@ -233,13 +379,21 @@ object AssistantEngine {
                     )
                 }
             }
-            finalReply.ifBlank { "已完成工具操作。" }
+            finalReply.ifBlank { "已帮你处理完成。" }
         }
     }
 
     fun fetchMcpTools(server: RemoteMcpServer): List<McpToolSpec> = runCatching {
-        val req = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", "tools/list").toString()
-        val resp = postJson(server.endpointUrl, req, server.authHeader.ifBlank { null })
+        val auth = server.authHeader.ifBlank { null }
+        val sessionId = initializeMcpSession(server, auth)
+        val headers = if (!sessionId.isNullOrBlank()) mapOf("Mcp-Session-Id" to sessionId) else emptyMap()
+        val req = JSONObject()
+            .put("jsonrpc", "2.0")
+            .put("id", 2)
+            .put("method", "tools/list")
+            .put("params", JSONObject())
+            .toString()
+        val resp = postJsonWithHeaders(server.endpointUrl, req, auth, headers).json
         val tools = resp.optJSONObject("result")?.optJSONArray("tools") ?: return emptyList()
         List(tools.length()) { i ->
             val t = tools.getJSONObject(i)
@@ -253,46 +407,126 @@ object AssistantEngine {
     }.getOrDefault(emptyList())
 
     fun callMcpTool(server: RemoteMcpServer, toolName: String, args: JSONObject): String = runCatching {
+        val auth = server.authHeader.ifBlank { null }
+        val sessionId = initializeMcpSession(server, auth)
+        val headers = if (!sessionId.isNullOrBlank()) mapOf("Mcp-Session-Id" to sessionId) else emptyMap()
         val req = JSONObject()
             .put("jsonrpc", "2.0")
-            .put("id", 2)
+            .put("id", 3)
             .put("method", "tools/call")
             .put("params", JSONObject().put("name", toolName).put("arguments", args))
             .toString()
-        postJson(server.endpointUrl, req, server.authHeader.ifBlank { null }).toString()
+        postJsonWithHeaders(server.endpointUrl, req, auth, headers).json.toString()
     }.getOrElse { """{"error":"MCP 调用失败: ${it.message}"}""" }
+
+    private fun initializeMcpSession(server: RemoteMcpServer, authHeader: String?): String? {
+        val initReq = JSONObject()
+            .put("jsonrpc", "2.0")
+            .put("id", 1)
+            .put("method", "initialize")
+            .put(
+                "params",
+                JSONObject()
+                    .put("protocolVersion", "2025-03-26")
+                    .put("capabilities", JSONObject())
+                    .put(
+                        "clientInfo",
+                        JSONObject()
+                            .put("name", "Todo")
+                            .put("version", "1.0"),
+                    ),
+            )
+            .toString()
+        val initResp = postJsonWithHeaders(server.endpointUrl, initReq, authHeader)
+        val sessionId = initResp.sessionId
+        val notifHeaders = if (!sessionId.isNullOrBlank()) mapOf("Mcp-Session-Id" to sessionId) else emptyMap()
+        val initializedNotif = JSONObject()
+            .put("jsonrpc", "2.0")
+            .put("method", "notifications/initialized")
+            .toString()
+        runCatching {
+            postJsonWithHeaders(server.endpointUrl, initializedNotif, authHeader, notifHeaders)
+        }
+        return sessionId
+    }
 
     private fun performWebSearch(baseUrl: String, query: String): String = runCatching {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val conn = (URL(baseUrl + encoded).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 10_000
-            readTimeout = 15_000
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(baseUrl + encoded).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 15_000
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            require(code in 200..299) { "HTTP $code: $text" }
+            text.take(3000)
+        } finally {
+            conn?.disconnect()
         }
-        val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        conn.disconnect()
-        text.take(3000)
     }.getOrElse { """{"error":"联网搜索失败: ${it.message}"}""" }
 
-    private fun postJson(url: String, body: String, authHeader: String?): JSONObject {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 15_000
-            readTimeout = 45_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("Accept", "application/json, text/event-stream")
-            if (!authHeader.isNullOrBlank()) {
-                setRequestProperty("Authorization", authHeader)
+    private fun postJson(
+        url: String,
+        body: String,
+        authHeader: String?,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): JSONObject = postJsonWithHeaders(url, body, authHeader, extraHeaders).json
+
+    private fun postJsonWithHeaders(
+        url: String,
+        body: String,
+        authHeader: String?,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): HttpJsonResponse {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15_000
+                readTimeout = 45_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Accept", "application/json, text/event-stream")
+                if (!authHeader.isNullOrBlank()) {
+                    setRequestProperty("Authorization", authHeader)
+                }
+                extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
+                outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             }
-            outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val sessionId = conn.getHeaderField("Mcp-Session-Id")
+                ?: conn.headerFields.entries
+                    .firstOrNull { it.key.equals("Mcp-Session-Id", ignoreCase = true) }
+                    ?.value
+                    ?.firstOrNull()
+            require(code in 200..299) { "HTTP $code: $text" }
+            val parsed = if (text.isBlank()) JSONObject() else parseSseOrJson(text)
+            return HttpJsonResponse(statusCode = code, json = parsed, sessionId = sessionId)
+        } finally {
+            conn?.disconnect()
         }
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: "{}"
-        conn.disconnect()
-        require(code in 200..299) { "HTTP $code: $text" }
-        return JSONObject(text)
+    }
+
+    private fun parseStringList(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        return List(arr.length()) { i -> arr.optString(i).trim() }.filter { it.isNotBlank() }
+    }
+
+    private fun parseIsoToMillis(raw: String?): Long? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        val zone = ZoneId.systemDefault()
+        return runCatching { Instant.parse(text).toEpochMilli() }.getOrNull()
+            ?: runCatching { OffsetDateTime.parse(text).toInstant().toEpochMilli() }.getOrNull()
+            ?: runCatching { ZonedDateTime.parse(text).toInstant().toEpochMilli() }.getOrNull()
+            ?: runCatching { LocalDateTime.parse(text).atZone(zone).toInstant().toEpochMilli() }.getOrNull()
+            ?: runCatching { LocalDate.parse(text).atStartOfDay(zone).toInstant().toEpochMilli() }.getOrNull()
     }
 
     private fun toolSpec(

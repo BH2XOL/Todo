@@ -1,5 +1,6 @@
 package com.bh2xol.todo.feature.todo
 
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -7,21 +8,27 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.MoreVert
@@ -32,41 +39,49 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.bh2xol.todo.core.i18n.tr
 import com.bh2xol.todo.core.model.OutlineNode
 import com.bh2xol.todo.core.model.Priority
 import com.bh2xol.todo.core.model.TaskStatus
 import com.bh2xol.todo.core.model.TimeConstraintValidator
 import com.bh2xol.todo.core.model.TodoItem
+import com.bh2xol.todo.core.ui.AppSoftBadge
+import com.bh2xol.todo.core.ui.AppSpacing
+import com.bh2xol.todo.core.ui.AppTimeFormatter
 import com.bh2xol.todo.feature.rail.PriorityFlagIcon
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
+
+private class DraftHolder(
+    var latestItem: TodoItem,
+    var title: String,
+    var note: String,
+)
 
 /**
- * Rightmost Idea / Outline detail panel:
- * - Top-right 3 buttons: Fullscreen toggle, Priority Flag (Red/Yellow/Green/Hollow), More (⋮)
- * - More (⋮) top 4 actions: Pin, Share (Text / Image), Abandon / Restart, Delete
- * - More (⋮) bottom list: Add Subtask, Start Pomodoro, Convert to Note, Attachments, Tags, Save Template, Duplicate
- * - Hierarchical numbered outline (1, 1.1, 1.2) enforcing parent time containment
+ * Minimalist document-style detail & outline pane inspired by Things 3 and Craft.
+ * Features borderless title/note editing with 400ms debounced auto-save, real attachments,
+ * and full hierarchical subtask CRUD.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -74,6 +89,8 @@ fun IdeaOutlinePane(
     rootItem: TodoItem,
     allItems: List<TodoItem>,
     isFullscreen: Boolean,
+    isCompactPhone: Boolean,
+    use24Hour: Boolean,
     timeErrorBanner: String?,
     onToggleFullscreen: () -> Unit,
     onClosePane: () -> Unit,
@@ -85,69 +102,173 @@ fun IdeaOutlinePane(
     onSaveTemplate: (TodoItem) -> Unit,
     onDuplicate: (TodoItem) -> Unit,
     onPickDateFor: (TodoItem) -> Unit,
+    onPickAttachment: (TodoItem) -> Unit,
+    onOpenAttachment: (String) -> Unit,
+    onRemoveAttachment: (TodoItem, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val outlineNodes = remember(rootItem.id, allItems) {
         TimeConstraintValidator.buildOutline(rootItem.id, allItems)
     }
 
-    var titleDraft by remember(rootItem.id, rootItem.title) { mutableStateOf(rootItem.title) }
-    var noteDraft by remember(rootItem.id, rootItem.note) { mutableStateOf(rootItem.note) }
+    var titleDraft by remember(rootItem.id) { mutableStateOf(rootItem.title) }
+    var noteDraft by remember(rootItem.id) { mutableStateOf(rootItem.note) }
+
+    val draftHolder = remember(rootItem.id) {
+        DraftHolder(
+            latestItem = rootItem,
+            title = rootItem.title,
+            note = rootItem.note,
+        )
+    }
+    draftHolder.latestItem = rootItem
+    draftHolder.title = titleDraft
+    draftHolder.note = noteDraft
+
+    val latestOnUpdateItem by rememberUpdatedState(onUpdateItem)
+
+    // 400ms debounced auto-save for title and note edits
+    LaunchedEffect(rootItem.id, titleDraft, noteDraft) {
+        if (titleDraft != draftHolder.latestItem.title || noteDraft != draftHolder.latestItem.note) {
+            delay(400)
+            val current = draftHolder.latestItem
+            if (titleDraft != current.title || noteDraft != current.note) {
+                latestOnUpdateItem(
+                    current.copy(
+                        title = titleDraft,
+                        note = noteDraft,
+                        updatedAtMillis = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+    }
+
+    // Flush unsaved edits when switching tasks or closing the pane
+    DisposableEffect(rootItem.id) {
+        onDispose {
+            val current = draftHolder.latestItem
+            if (draftHolder.title != current.title || draftHolder.note != current.note) {
+                latestOnUpdateItem(
+                    current.copy(
+                        title = draftHolder.title,
+                        note = draftHolder.note,
+                        updatedAtMillis = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+    }
+
+    fun currentDraftItem(): TodoItem = rootItem.copy(
+        title = titleDraft,
+        note = noteDraft,
+    )
+
     var showPriorityMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
     var showTagDialog by remember { mutableStateOf(false) }
     var newChildForParentId by remember { mutableStateOf<String?>(null) }
     var newChildTitle by remember { mutableStateOf("") }
+    var editingSubtask by remember { mutableStateOf<TodoItem?>(null) }
+    var editingSubtaskTitle by remember { mutableStateOf("") }
+
+    val horizontalPad = if (isCompactPhone) AppSpacing.pagePadPhone else AppSpacing.pagePadPad
 
     Surface(
         modifier = modifier.fillMaxHeight(),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = MaterialTheme.colorScheme.surface,
     ) {
-        Column(modifier = Modifier.fillMaxHeight().padding(14.dp)) {
-            // Top bar with 3 buttons on top-right
+        Column(modifier = Modifier.fillMaxHeight()) {
+            // Minimalist top bar
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppSpacing.sm, vertical = AppSpacing.xs),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                ) {
                     IconButton(onClick = onClosePane) {
-                        Icon(Icons.Default.Close, contentDescription = "关闭")
+                        Icon(
+                            imageVector = if (isCompactPhone) {
+                                Icons.AutoMirrored.Filled.ArrowBack
+                            } else {
+                                Icons.Default.Close
+                            },
+                            contentDescription = if (isCompactPhone) {
+                                tr("action.back", "返回")
+                            } else {
+                                tr("action.close", "关闭")
+                            },
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     Text(
-                        text = if (rootItem.isNoteMode) "笔记模式" else "大纲详情",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        text = if (rootItem.isNoteMode) {
+                            tr("todo.note_mode", "笔记")
+                        } else {
+                            tr("todo.detail", "详情")
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (rootItem.isPinned) {
+                        AppSoftBadge(text = tr("action.pin", "置顶"))
+                    }
+                    if (rootItem.status == TaskStatus.ABANDONED) {
+                        AppSoftBadge(
+                            text = tr("todo.abandoned", "已放弃"),
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
                 }
 
-                // Exact 3 top-right buttons: 1. Fullscreen, 2. Priority Flag, 3. More (⋮)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onToggleFullscreen) {
-                        Icon(
-                            imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                            contentDescription = "全屏",
-                        )
+                    if (!isCompactPhone) {
+                        IconButton(onClick = onToggleFullscreen) {
+                            Icon(
+                                imageVector = if (isFullscreen) {
+                                    Icons.Default.FullscreenExit
+                                } else {
+                                    Icons.Default.Fullscreen
+                                },
+                                contentDescription = tr("action.fullscreen", "全屏"),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
 
                     Box {
                         IconButton(onClick = { showPriorityMenu = true }) {
-                            PriorityFlagIcon(priority = rootItem.priority, size = 21.dp)
+                            PriorityFlagIcon(priority = rootItem.priority, size = 20.dp)
                         }
-                        DropdownMenu(expanded = showPriorityMenu, onDismissRequest = { showPriorityMenu = false }) {
+                        DropdownMenu(
+                            expanded = showPriorityMenu,
+                            onDismissRequest = { showPriorityMenu = false },
+                        ) {
                             listOf(
-                                Priority.HIGH to "高优先级（红）",
-                                Priority.MEDIUM to "中优先级（黄）",
-                                Priority.LOW to "低优先级（绿）",
-                                Priority.NONE to "无优先级",
-                            ).forEach { (p, label) ->
+                                Priority.HIGH to tr("priority.high", "高优先级"),
+                                Priority.MEDIUM to tr("priority.medium", "中优先级"),
+                                Priority.LOW to tr("priority.low", "低优先级"),
+                                Priority.NONE to tr("priority.none", "无优先级"),
+                            ).forEach { (priority, label) ->
                                 DropdownMenuItem(
-                                    leadingIcon = { PriorityFlagIcon(priority = p, size = 18.dp) },
+                                    leadingIcon = { PriorityFlagIcon(priority = priority, size = 18.dp) },
                                     text = { Text(label) },
                                     onClick = {
                                         showPriorityMenu = false
-                                        onUpdateItem(rootItem.copy(priority = p, updatedAtMillis = System.currentTimeMillis()))
+                                        onUpdateItem(
+                                            currentDraftItem().copy(
+                                                priority = priority,
+                                                updatedAtMillis = System.currentTimeMillis(),
+                                            ),
+                                        )
                                     },
                                 )
                             }
@@ -156,91 +277,134 @@ fun IdeaOutlinePane(
 
                     Box {
                         IconButton(onClick = { showMoreMenu = true }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "更多")
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = tr("action.more", "更多"),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
-                            // Top 4 quick actions: Pin, Share, Abandon/Restart, Delete
+                        DropdownMenu(
+                            expanded = showMoreMenu,
+                            onDismissRequest = { showMoreMenu = false },
+                        ) {
                             DropdownMenuItem(
-                                text = { Text(if (rootItem.isPinned) "取消顶置" else "顶置") },
+                                text = {
+                                    Text(
+                                        if (rootItem.isPinned) {
+                                            tr("action.unpin", "取消置顶")
+                                        } else {
+                                            tr("action.pin", "置顶")
+                                        },
+                                    )
+                                },
                                 onClick = {
                                     showMoreMenu = false
-                                    onUpdateItem(rootItem.copy(isPinned = !rootItem.isPinned, updatedAtMillis = System.currentTimeMillis()))
+                                    onUpdateItem(
+                                        currentDraftItem().copy(
+                                            isPinned = !rootItem.isPinned,
+                                            updatedAtMillis = System.currentTimeMillis(),
+                                        ),
+                                    )
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("分享（文本 / 图片）") },
+                                text = { Text(tr("action.share", "分享")) },
                                 onClick = {
                                     showMoreMenu = false
                                     showShareDialog = true
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text(if (rootItem.status == TaskStatus.ABANDONED) "重新开始" else "放弃") },
+                                text = {
+                                    Text(
+                                        if (rootItem.status == TaskStatus.ABANDONED) {
+                                            tr("action.restart", "恢复待办")
+                                        } else {
+                                            tr("action.abandon", "放弃")
+                                        },
+                                    )
+                                },
                                 onClick = {
                                     showMoreMenu = false
-                                    onUpdateItem(rootItem.toggleAbandon())
+                                    onUpdateItem(currentDraftItem().toggleAbandon())
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+                                text = {
+                                    Text(
+                                        text = tr("action.delete", "删除"),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                },
                                 onClick = {
                                     showMoreMenu = false
                                     onDeleteItem(rootItem.id)
                                 },
                             )
-                            HorizontalDivider()
-                            // Bottom action list
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = AppSpacing.xs),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            )
                             DropdownMenuItem(
-                                text = { Text("添加子任务") },
+                                text = { Text(tr("todo.add_subtask", "添加子任务")) },
                                 onClick = {
                                     showMoreMenu = false
                                     newChildForParentId = rootItem.id
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("开始番茄钟") },
+                                text = { Text(tr("todo.start_pomodoro", "开始专注")) },
                                 onClick = {
                                     showMoreMenu = false
-                                    onStartPomodoro(rootItem)
+                                    onStartPomodoro(currentDraftItem())
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text(if (rootItem.isNoteMode) "转换为待办" else "转换为笔记") },
-                                onClick = {
-                                    showMoreMenu = false
-                                    onUpdateItem(rootItem.copy(isNoteMode = !rootItem.isNoteMode, updatedAtMillis = System.currentTimeMillis()))
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("附件 (${rootItem.attachments.size})") },
-                                onClick = {
-                                    showMoreMenu = false
-                                    val updated = rootItem.copy(
-                                        attachments = rootItem.attachments + "attachment_${rootItem.attachments.size + 1}.txt",
-                                        updatedAtMillis = System.currentTimeMillis(),
+                                text = {
+                                    Text(
+                                        if (rootItem.isNoteMode) {
+                                            tr("todo.convert_task", "转为待办")
+                                        } else {
+                                            tr("todo.convert_note", "转为笔记")
+                                        },
                                     )
-                                    onUpdateItem(updated)
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onUpdateItem(
+                                        currentDraftItem().copy(
+                                            isNoteMode = !rootItem.isNoteMode,
+                                            updatedAtMillis = System.currentTimeMillis(),
+                                        ),
+                                    )
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("标签 (${rootItem.tags.size})") },
+                                text = { Text(tr("todo.add_attachment", "添加附件")) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onPickAttachment(currentDraftItem())
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(tr("todo.edit_tags", "编辑标签")) },
                                 onClick = {
                                     showMoreMenu = false
                                     showTagDialog = true
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("保存模板") },
+                                text = { Text(tr("todo.save_template", "存为模板")) },
                                 onClick = {
                                     showMoreMenu = false
-                                    onSaveTemplate(rootItem)
+                                    onSaveTemplate(currentDraftItem())
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("创建副本") },
+                                text = { Text(tr("todo.create_copy", "创建副本")) },
                                 onClick = {
                                     showMoreMenu = false
-                                    onDuplicate(rootItem)
+                                    onDuplicate(currentDraftItem())
                                 },
                             )
                         }
@@ -248,93 +412,253 @@ fun IdeaOutlinePane(
                 }
             }
 
-            if (timeErrorBanner != null) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+            if (!timeErrorBanner.isNullOrBlank()) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizontalPad, vertical = AppSpacing.sm),
                 ) {
                     Text(
                         text = timeErrorBanner,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(10.dp),
+                        modifier = Modifier.padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm),
                     )
                 }
             }
 
-            OutlinedTextField(
-                value = titleDraft,
-                onValueChange = {
-                    titleDraft = it
-                    onUpdateItem(rootItem.copy(title = it, updatedAtMillis = System.currentTimeMillis()))
-                },
-                label = { Text("主想法 / 任务标题") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            // Document-style scrollable body
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(
+                    horizontal = horizontalPad,
+                    vertical = AppSpacing.lg,
+                ),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
             ) {
-                TextButton(onClick = { onPickDateFor(rootItem) }) {
-                    Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(formatRangeSummary(rootItem), fontSize = 12.sp)
+                // Borderless document title
+                item(key = "doc_title") {
+                    val isStruck = !rootItem.isNoteMode && rootItem.status.isDoneOrAbandoned
+                    val titleStyle = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isStruck) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        textDecoration = if (isStruck) TextDecoration.LineThrough else null,
+                    )
+                    BasicTextField(
+                        value = titleDraft,
+                        onValueChange = { titleDraft = it },
+                        textStyle = titleStyle,
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { innerTextField ->
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (titleDraft.isEmpty()) {
+                                    Text(
+                                        text = tr("todo.title_placeholder", "无标题"),
+                                        style = titleStyle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                    )
                 }
 
-                if (rootItem.tags.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        rootItem.tags.forEach { tag ->
-                            InputChip(
-                                selected = false,
-                                onClick = { showTagDialog = true },
-                                label = { Text("#$tag", fontSize = 11.sp) },
+                // Subtle metadata bar: date/time pill + tag pills
+                item(key = "doc_meta") {
+                    val hasDate = rootItem.startAtMillis != null || rootItem.endAtMillis != null
+                    val dateLabel = formatRangeSummary(
+                        item = rootItem,
+                        use24Hour = use24Hour,
+                        emptyLabel = tr("action.set_date", "日期"),
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (hasDate) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                )
+                                .clickable { onPickDateFor(currentDraftItem()) }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DateRange,
+                                contentDescription = null,
+                                tint = if (hasDate) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(14.dp),
                             )
+                            Text(
+                                text = dateLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (hasDate) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+
+                        rootItem.tags.forEach { tag ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                    .clickable { showTagDialog = true }
+                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                            ) {
+                                Text(
+                                    text = "#$tag",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            OutlinedTextField(
-                value = noteDraft,
-                onValueChange = {
-                    noteDraft = it
-                    onUpdateItem(rootItem.copy(note = it, updatedAtMillis = System.currentTimeMillis()))
-                },
-                label = { Text(if (rootItem.isNoteMode) "笔记正文" else "备注") },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = if (rootItem.isNoteMode) 5 else 2,
-                maxLines = if (rootItem.isNoteMode) 12 else 4,
-            )
+                // Borderless calm note editor
+                item(key = "doc_note") {
+                    val noteStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    BasicTextField(
+                        value = noteDraft,
+                        onValueChange = { noteDraft = it },
+                        textStyle = noteStyle,
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = if (rootItem.isNoteMode) 220.dp else 72.dp),
+                        decorationBox = { innerTextField ->
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (noteDraft.isEmpty()) {
+                                    Text(
+                                        text = if (rootItem.isNoteMode) {
+                                            tr("todo.note_placeholder", "写下正文内容...")
+                                        } else {
+                                            tr("todo.remark_placeholder", "添加备注...")
+                                        },
+                                        style = noteStyle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                    )
+                }
 
-            Spacer(Modifier.height(10.dp))
-
-            if (!rootItem.isNoteMode) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("层级大纲待办（子时间不可超过父时间）", style = MaterialTheme.typography.labelLarge)
-                    TextButton(onClick = { newChildForParentId = rootItem.id }) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text("添加大纲项")
+                // Real attachments section
+                if (rootItem.attachments.isNotEmpty()) {
+                    item(key = "doc_attachments") {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                        ) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            )
+                            Text(
+                                text = tr("todo.attachments", "附件"),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                            ) {
+                                rootItem.attachments.forEach { attachment ->
+                                    AttachmentChip(
+                                        name = extractAttachmentName(attachment),
+                                        onOpen = { onOpenAttachment(attachment) },
+                                        onRemove = { onRemoveAttachment(currentDraftItem(), attachment) },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                // Subtasks section (hidden in pure note mode)
+                if (!rootItem.isNoteMode) {
+                    item(key = "subtasks_header") {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            )
+                            Spacer(Modifier.height(AppSpacing.sm))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                                ) {
+                                    Text(
+                                        text = tr("todo.subtasks", "子任务"),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (outlineNodes.isNotEmpty()) {
+                                        val doneCount = outlineNodes.count { it.item.status.isDoneOrAbandoned }
+                                        AppSoftBadge(text = "$doneCount/${outlineNodes.size}")
+                                    }
+                                }
+                                TextButton(
+                                    onClick = { newChildForParentId = rootItem.id },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = tr("todo.add_subtask", "添加子任务"),
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     items(outlineNodes, key = { it.item.id }) { node ->
                         OutlineNodeRow(
                             node = node,
+                            use24Hour = use24Hour,
                             onToggle = { onUpdateItem(node.item.toggleComplete()) },
+                            onEditTitle = {
+                                editingSubtask = node.item
+                                editingSubtaskTitle = node.item.title
+                            },
                             onAddSubChild = { newChildForParentId = node.item.id },
                             onPickDate = { onPickDateFor(node.item) },
                             onCyclePriority = {
@@ -344,25 +668,49 @@ fun IdeaOutlinePane(
                                     Priority.MEDIUM -> Priority.LOW
                                     Priority.LOW -> Priority.NONE
                                 }
-                                onUpdateItem(node.item.copy(priority = next, updatedAtMillis = System.currentTimeMillis()))
+                                onUpdateItem(
+                                    node.item.copy(
+                                        priority = next,
+                                        updatedAtMillis = System.currentTimeMillis(),
+                                    ),
+                                )
                             },
+                            onDelete = { onDeleteItem(node.item.id) },
                         )
                     }
+                }
+
+                item(key = "doc_bottom_spacer") {
+                    Spacer(Modifier.height(AppSpacing.xl))
                 }
             }
         }
     }
 
+    // Add subtask / nested child dialog
     if (newChildForParentId != null) {
+        val isRootChild = newChildForParentId == rootItem.id
         AlertDialog(
-            onDismissRequest = { newChildForParentId = null; newChildTitle = "" },
-            title = { Text("添加大纲子项") },
+            onDismissRequest = {
+                newChildForParentId = null
+                newChildTitle = ""
+            },
+            title = {
+                Text(
+                    if (isRootChild) {
+                        tr("todo.add_subtask", "添加子任务")
+                    } else {
+                        tr("todo.add_child_task", "添加下级任务")
+                    },
+                )
+            },
             text = {
                 OutlinedTextField(
                     value = newChildTitle,
                     onValueChange = { newChildTitle = it },
-                    placeholder = { Text("例如：1.1 MD3 风格") },
+                    placeholder = { Text(tr("todo.subtask_placeholder", "输入子任务内容")) },
                     singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             },
             confirmButton = {
@@ -375,114 +723,318 @@ fun IdeaOutlinePane(
                         newChildForParentId = null
                         newChildTitle = ""
                     },
-                ) { Text("确定") }
+                ) {
+                    Text(tr("action.confirm", "确定"))
+                }
             },
             dismissButton = {
-                TextButton(onClick = { newChildForParentId = null; newChildTitle = "" }) { Text("取消") }
+                TextButton(
+                    onClick = {
+                        newChildForParentId = null
+                        newChildTitle = ""
+                    },
+                ) {
+                    Text(tr("action.cancel", "取消"))
+                }
             },
         )
     }
 
+    // Edit subtask title dialog
+    editingSubtask?.let { target ->
+        AlertDialog(
+            onDismissRequest = {
+                editingSubtask = null
+                editingSubtaskTitle = ""
+            },
+            title = { Text(tr("todo.edit_subtask", "编辑子任务")) },
+            text = {
+                OutlinedTextField(
+                    value = editingSubtaskTitle,
+                    onValueChange = { editingSubtaskTitle = it },
+                    placeholder = { Text(tr("todo.subtask_placeholder", "输入子任务内容")) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = editingSubtaskTitle.trim()
+                        if (trimmed.isNotEmpty() && trimmed != target.title) {
+                            onUpdateItem(
+                                target.copy(
+                                    title = trimmed,
+                                    updatedAtMillis = System.currentTimeMillis(),
+                                ),
+                            )
+                        }
+                        editingSubtask = null
+                        editingSubtaskTitle = ""
+                    },
+                ) {
+                    Text(tr("action.save", "保存"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        editingSubtask = null
+                        editingSubtaskTitle = ""
+                    },
+                ) {
+                    Text(tr("action.cancel", "取消"))
+                }
+            },
+        )
+    }
+
+    // Share format dialog
     if (showShareDialog) {
         AlertDialog(
             onDismissRequest = { showShareDialog = false },
-            title = { Text("分享") },
-            text = { Text("选择要导出的分享格式：") },
+            title = { Text(tr("action.share", "分享")) },
+            text = { Text(tr("todo.share_prompt", "选择分享方式")) },
             confirmButton = {
-                TextButton(onClick = { showShareDialog = false; onShare(rootItem, true) }) { Text("分享排版图片") }
+                TextButton(
+                    onClick = {
+                        showShareDialog = false
+                        onShare(currentDraftItem(), true)
+                    },
+                ) {
+                    Text(tr("action.share_image", "分享卡片图片"))
+                }
             },
             dismissButton = {
-                TextButton(onClick = { showShareDialog = false; onShare(rootItem, false) }) { Text("分享纯文本") }
+                TextButton(
+                    onClick = {
+                        showShareDialog = false
+                        onShare(currentDraftItem(), false)
+                    },
+                ) {
+                    Text(tr("action.share_text", "分享文本"))
+                }
             },
         )
     }
 
+    // Edit tags dialog
     if (showTagDialog) {
-        var tagInput by remember { mutableStateOf(rootItem.tags.joinToString(", ")) }
+        var tagInput by remember(rootItem.id, showTagDialog) {
+            mutableStateOf(rootItem.tags.joinToString(", "))
+        }
         AlertDialog(
             onDismissRequest = { showTagDialog = false },
-            title = { Text("编辑标签（逗号分隔）") },
+            title = { Text(tr("todo.edit_tags", "编辑标签")) },
             text = {
                 OutlinedTextField(
                     value = tagInput,
                     onValueChange = { tagInput = it },
-                    placeholder = { Text("例如：设计, UI, Pad") },
+                    placeholder = { Text(tr("todo.tags_placeholder", "用逗号分隔多个标签")) },
+                    modifier = Modifier.fillMaxWidth(),
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val tags = tagInput.split(",", "，").map { it.trim() }.filter { it.isNotBlank() }.distinct()
-                    onUpdateItem(rootItem.copy(tags = tags, updatedAtMillis = System.currentTimeMillis()))
-                    showTagDialog = false
-                }) { Text("确定") }
+                TextButton(
+                    onClick = {
+                        val tags = tagInput
+                            .split(",", "，")
+                            .map { it.trim() }
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                        onUpdateItem(
+                            currentDraftItem().copy(
+                                tags = tags,
+                                updatedAtMillis = System.currentTimeMillis(),
+                            ),
+                        )
+                        showTagDialog = false
+                    },
+                ) {
+                    Text(tr("action.confirm", "确定"))
+                }
             },
             dismissButton = {
-                TextButton(onClick = { showTagDialog = false }) { Text("取消") }
+                TextButton(onClick = { showTagDialog = false }) {
+                    Text(tr("action.cancel", "取消"))
+                }
             },
         )
     }
 }
 
 @Composable
+private fun AttachmentChip(
+    name: String,
+    onOpen: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clickable(onClick = onOpen)
+            .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Default.AttachFile,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(15.dp),
+        )
+        Text(
+            text = name,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onRemove),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = tr("action.delete", "删除"),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    }
+}
+
+@Composable
 private fun OutlineNodeRow(
     node: OutlineNode,
+    use24Hour: Boolean,
     onToggle: () -> Unit,
+    onEditTitle: () -> Unit,
     onAddSubChild: () -> Unit,
     onPickDate: () -> Unit,
     onCyclePriority: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     val item = node.item
+    val isDone = item.status.isDoneOrAbandoned
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = (node.depth * 18).dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(start = 2.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = item.status.isDoneOrAbandoned, onCheckedChange = { onToggle() })
+        Checkbox(
+            checked = isDone,
+            onCheckedChange = { onToggle() },
+        )
         Text(
             text = node.numberLabel,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
             modifier = Modifier.padding(end = 6.dp),
         )
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onEditTitle)
+                .padding(vertical = 6.dp, horizontal = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(
                 text = item.title,
-                fontSize = 13.sp,
-                textDecoration = if (item.status.isDoneOrAbandoned) TextDecoration.LineThrough else null,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (isDone) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                textDecoration = if (isDone) TextDecoration.LineThrough else null,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             if (item.startAtMillis != null || item.endAtMillis != null) {
                 Text(
-                    text = formatRangeSummary(item),
-                    fontSize = 10.sp,
+                    text = formatRangeSummary(item = item, use24Hour = use24Hour, emptyLabel = ""),
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        IconButton(onClick = onCyclePriority, modifier = Modifier.size(32.dp)) {
-            PriorityFlagIcon(priority = item.priority, size = 16.dp)
+        IconButton(onClick = onCyclePriority, modifier = Modifier.size(30.dp)) {
+            PriorityFlagIcon(priority = item.priority, size = 15.dp)
         }
-        IconButton(onClick = onPickDate, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Default.DateRange, contentDescription = "时间", modifier = Modifier.size(16.dp))
+        IconButton(onClick = onPickDate, modifier = Modifier.size(30.dp)) {
+            Icon(
+                imageVector = Icons.Default.DateRange,
+                contentDescription = tr("date.time", "时间"),
+                tint = if (item.startAtMillis != null || item.endAtMillis != null) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                },
+                modifier = Modifier.size(15.dp),
+            )
         }
-        IconButton(onClick = onAddSubChild, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Default.Add, contentDescription = "添加孙项", modifier = Modifier.size(16.dp))
+        IconButton(onClick = onAddSubChild, modifier = Modifier.size(30.dp)) {
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = tr("todo.add_child_task", "添加下级任务"),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                modifier = Modifier.size(15.dp),
+            )
+        }
+        IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
+            Icon(
+                imageVector = Icons.Default.DeleteOutline,
+                contentDescription = tr("action.delete", "删除"),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.size(15.dp),
+            )
         }
     }
 }
 
-private fun formatRangeSummary(item: TodoItem): String {
-    val fmt = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.systemDefault())
-    val s = item.startAtMillis?.let { fmt.format(Instant.ofEpochMilli(it)) }
-    val e = item.endAtMillis?.let { fmt.format(Instant.ofEpochMilli(it)) }
+private fun formatRangeSummary(
+    item: TodoItem,
+    use24Hour: Boolean,
+    emptyLabel: String,
+): String {
+    val start = item.startAtMillis?.let { AppTimeFormatter.formatDateTime(it, use24Hour) }
+    val end = item.endAtMillis?.let { AppTimeFormatter.formatDateTime(it, use24Hour) }
     return when {
-        s != null && e != null -> "$s ~ $e"
-        s != null -> s
-        e != null -> "~ $e"
-        else -> "设置时间 / 时间段"
+        start != null && end != null -> "$start ~ $end"
+        start != null -> start
+        end != null -> "~ $end"
+        else -> emptyLabel
     }
+}
+
+private fun extractAttachmentName(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    val pipeIdx = trimmed.indexOf('|')
+    if (pipeIdx > 0) {
+        val displayName = trimmed.substring(0, pipeIdx).trim()
+        if (displayName.isNotEmpty()) return displayName
+    }
+    val uriPart = if (pipeIdx >= 0) trimmed.substring(pipeIdx + 1) else trimmed
+    val decoded = runCatching { Uri.decode(uriPart) }.getOrDefault(uriPart)
+    val lastSegment = decoded
+        .substringBefore('?')
+        .substringBefore('#')
+        .substringAfterLast('/')
+        .substringAfterLast(':')
+        .trim()
+    return lastSegment.ifEmpty { uriPart }
 }

@@ -1,28 +1,42 @@
 package com.bh2xol.todo.feature.rail
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bh2xol.todo.core.i18n.tr
 import com.bh2xol.todo.core.model.NavModule
 
 object RailLayoutFilter {
@@ -58,32 +72,43 @@ fun LeftNavigationRail(
     Surface(
         modifier = modifier
             .fillMaxHeight()
-            .width(58.dp),
+            .width(64.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(vertical = 12.dp, horizontal = 8.dp),
+                .padding(vertical = 16.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (showAvatar) {
+                val initials = avatarLabel.take(2).uppercase().ifBlank { "BH" }
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primary)
-                        .clickable(onClick = onAvatarClick),
+                        .border(
+                            width = 1.5.dp,
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f),
+                            shape = CircleShape,
+                        )
+                        .semantics {
+                            contentDescription = avatarLabel.ifBlank { "Account" }
+                        }
+                        .clickable(role = Role.Button, onClick = onAvatarClick),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = avatarLabel.take(2).uppercase().ifBlank { "BH" },
+                        text = initials,
                         color = MaterialTheme.colorScheme.onPrimary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.4.sp,
                     )
                 }
+                Spacer(modifier = Modifier.height(4.dp))
             }
 
             topModules.forEach { module ->
@@ -107,23 +132,54 @@ fun LeftNavigationRail(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RailIconItem(
     module: NavModule,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val bg = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent
-    val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val label = tr("nav.${module.key}")
+    val pillBg by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+        } else {
+            Color.Transparent
+        },
+        label = "rail_pill_bg",
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        label = "rail_icon_tint",
+    )
 
-    Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = {
+            PlainTooltip {
+                Text(label)
+            }
+        },
+        state = rememberTooltipState(),
     ) {
-        NavModuleIcon(module = module, tint = tint, size = 21.dp)
+        Box(
+            modifier = Modifier
+                .width(46.dp)
+                .height(36.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(pillBg)
+                .semantics {
+                    contentDescription = label
+                    this.selected = selected
+                }
+                .clickable(role = Role.Tab, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            NavModuleIcon(module = module, tint = iconTint, size = 21.dp)
+        }
     }
 }

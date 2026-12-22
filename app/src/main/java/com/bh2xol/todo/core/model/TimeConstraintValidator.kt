@@ -45,18 +45,20 @@ object TimeConstraintValidator {
         val visited = HashSet<String>()
         while (cursorId != null && visited.add(cursorId)) {
             val ancestor = itemsById[cursorId] ?: break
-            if (ancestor.startAtMillis != null && startAtMillis != null && startAtMillis < ancestor.startAtMillis) {
+            val effectiveStart = startAtMillis ?: endAtMillis
+            if (ancestor.startAtMillis != null && effectiveStart != null && effectiveStart < ancestor.startAtMillis) {
                 return TimeValidationResult.StartsBeforeParent(
                     parentId = ancestor.id,
                     parentStartAtMillis = ancestor.startAtMillis,
-                    childStartAtMillis = startAtMillis,
+                    childStartAtMillis = effectiveStart,
                 )
             }
-            if (ancestor.endAtMillis != null && endAtMillis != null && endAtMillis > ancestor.endAtMillis) {
+            val effectiveEnd = endAtMillis ?: startAtMillis
+            if (ancestor.endAtMillis != null && effectiveEnd != null && effectiveEnd > ancestor.endAtMillis) {
                 return TimeValidationResult.EndsAfterParent(
                     parentId = ancestor.id,
                     parentEndAtMillis = ancestor.endAtMillis,
-                    childEndAtMillis = endAtMillis,
+                    childEndAtMillis = effectiveEnd,
                 )
             }
             cursorId = ancestor.parentId
@@ -76,8 +78,10 @@ object TimeConstraintValidator {
         }
         val descendants = collectDescendants(parentId, allItems)
         val conflicts = descendants.filter { child ->
-            val beforeStart = newStartAtMillis != null && child.startAtMillis != null && child.startAtMillis < newStartAtMillis
-            val afterEnd = newEndAtMillis != null && child.endAtMillis != null && child.endAtMillis > newEndAtMillis
+            val childStart = child.startAtMillis ?: child.endAtMillis
+            val childEnd = child.endAtMillis ?: child.startAtMillis
+            val beforeStart = newStartAtMillis != null && childStart != null && childStart < newStartAtMillis
+            val afterEnd = newEndAtMillis != null && childEnd != null && childEnd > newEndAtMillis
             beforeStart || afterEnd
         }.map { it.id }
 
@@ -86,6 +90,18 @@ object TimeConstraintValidator {
         } else {
             TimeValidationResult.ParentShrinkConflict(conflicts)
         }
+    }
+
+    /** Walk up [TodoItem.parentId] safely (with cycle guard) to return the top-level root task ID. */
+    fun findRootId(itemId: String, itemsById: Map<String, TodoItem>): String {
+        var currentId = itemId
+        val visited = HashSet<String>()
+        while (visited.add(currentId)) {
+            val parentId = itemsById[currentId]?.parentId ?: break
+            if (parentId !in itemsById) break
+            currentId = parentId
+        }
+        return currentId
     }
 
     fun collectDescendants(rootId: String, allItems: List<TodoItem>): List<TodoItem> {

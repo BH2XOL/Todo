@@ -126,7 +126,16 @@ class TodoDatabaseHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Schema v1 initial release; future migrations go here.
+        if (oldVersion < 2) {
+            db.execSQL(
+                """
+                UPDATE folders
+                SET is_hidden = 1
+                WHERE id = '${TodoFolder.ID_SUBSCRIBED_CALENDAR}'
+                  AND NOT EXISTS (SELECT 1 FROM todo_items WHERE folder_id = '${TodoFolder.ID_SUBSCRIBED_CALENDAR}')
+                """.trimIndent()
+            )
+        }
     }
 
     private fun seedDefaultFolders(db: SQLiteDatabase) {
@@ -151,6 +160,7 @@ class TodoDatabaseHelper(
                 kind = FolderKind.SUBSCRIBED_CALENDAR,
                 isPinned = true,
                 sortOrder = 2,
+                isHidden = true,
             ),
         )
         defaults.forEach { folder ->
@@ -160,7 +170,7 @@ class TodoDatabaseHelper(
                 put("kind", folder.kind.name)
                 put("is_pinned", if (folder.isPinned) 1 else 0)
                 put("sort_order", folder.sortOrder)
-                put("is_hidden", 0)
+                put("is_hidden", if (folder.isHidden) 1 else 0)
                 put("color_hex", folder.colorHex)
             }
             db.insertWithOnConflict("folders", null, values, SQLiteDatabase.CONFLICT_IGNORE)
@@ -169,6 +179,6 @@ class TodoDatabaseHelper(
 
     companion object {
         const val DEFAULT_DB_NAME = "todo_local.db"
-        const val DB_VERSION = 1
+        const val DB_VERSION = 2
     }
 }

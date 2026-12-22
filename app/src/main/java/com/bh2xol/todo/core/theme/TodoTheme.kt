@@ -1,8 +1,13 @@
 package com.bh2xol.todo.core.theme
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.os.Build
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -13,8 +18,13 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import java.io.File
@@ -27,6 +37,7 @@ enum class DarkModePreference {
 }
 
 val LocalTodoThemePack = staticCompositionLocalOf { ThemePack.Default }
+val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
 class ThemeStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("todo_theme_prefs", Context.MODE_PRIVATE)
@@ -82,10 +93,12 @@ fun TodoAppTheme(
                 surface = Color(p.surface),
                 surfaceContainer = Color(p.surfaceContainer),
                 surfaceContainerLow = Color(p.card),
+                surfaceContainerHighest = Color(p.surfaceContainer),
                 onBackground = Color(p.onSurface),
                 onSurface = Color(p.onSurface),
                 onSurfaceVariant = Color(p.mutedText),
                 outline = Color(p.outline),
+                outlineVariant = Color(p.outline),
             )
         } else {
             lightColorScheme(
@@ -95,38 +108,89 @@ fun TodoAppTheme(
                 surface = Color(p.surface),
                 surfaceContainer = Color(p.surfaceContainer),
                 surfaceContainerLow = Color(p.card),
+                surfaceContainerHighest = Color(p.surfaceContainer),
                 onBackground = Color(p.onSurface),
                 onSurface = Color(p.onSurface),
                 onSurfaceVariant = Color(p.mutedText),
                 outline = Color(p.outline),
+                outlineVariant = Color(p.outline),
             )
         }
     }
 
     val radius = themePack.tokens.cornerRadiusDp.dp
     val shapes = Shapes(
-        small = RoundedCornerShape((radius * 0.6f).coerceAtLeast(4.dp)),
+        small = RoundedCornerShape((radius * 0.55f).coerceAtLeast(6.dp)),
         medium = RoundedCornerShape(radius),
-        large = RoundedCornerShape((radius * 1.4f).coerceAtMost(28.dp)),
+        large = RoundedCornerShape((radius * 1.35f).coerceAtMost(28.dp)),
     )
 
     val scale = themePack.tokens.fontScale
     val base = Typography()
     val scaledTypography = Typography(
+        headlineMedium = base.headlineMedium.copy(fontSize = base.headlineMedium.fontSize * scale),
+        headlineSmall = base.headlineSmall.copy(fontSize = base.headlineSmall.fontSize * scale),
+        titleLarge = base.titleLarge.copy(fontSize = base.titleLarge.fontSize * scale),
+        titleMedium = base.titleMedium.copy(fontSize = base.titleMedium.fontSize * scale),
+        titleSmall = base.titleSmall.copy(fontSize = base.titleSmall.fontSize * scale),
         bodyLarge = base.bodyLarge.copy(fontSize = base.bodyLarge.fontSize * scale),
         bodyMedium = base.bodyMedium.copy(fontSize = base.bodyMedium.fontSize * scale),
         bodySmall = base.bodySmall.copy(fontSize = base.bodySmall.fontSize * scale),
-        titleLarge = base.titleLarge.copy(fontSize = base.titleLarge.fontSize * scale),
-        titleMedium = base.titleMedium.copy(fontSize = base.titleMedium.fontSize * scale),
+        labelLarge = base.labelLarge.copy(fontSize = base.labelLarge.fontSize * scale),
         labelMedium = base.labelMedium.copy(fontSize = base.labelMedium.fontSize * scale),
+        labelSmall = base.labelSmall.copy(fontSize = base.labelSmall.fontSize * scale),
     )
 
-    CompositionLocalProvider(LocalTodoThemePack provides themePack) {
+    CompositionLocalProvider(
+        LocalTodoThemePack provides themePack,
+        LocalIsDarkTheme provides isDark,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             shapes = shapes,
             typography = scaledTypography,
             content = content,
         )
+    }
+}
+
+/**
+ * Renders optional theme-pack background image with configured blur beneath the app content.
+ */
+@Composable
+fun ThemeBackgroundContainer(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val pack = LocalTodoThemePack.current
+    val isDark = LocalIsDarkTheme.current
+    val bgPath = if (isDark) pack.darkBgPath else pack.lightBgPath
+    val bitmap = remember(bgPath) {
+        bgPath?.let { path ->
+            runCatching {
+                val f = File(path)
+                if (f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
+            }.getOrNull()
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        if (bitmap != null) {
+            val blurMod = if (pack.tokens.backgroundBlurDp > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Modifier.blur(pack.tokens.backgroundBlurDp.dp)
+            } else {
+                Modifier
+            }
+            Image(
+                bitmap = bitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.22f,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(blurMod),
+            )
+        }
+        content()
     }
 }

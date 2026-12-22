@@ -1,5 +1,8 @@
 package com.bh2xol.todo.feature.pomodoro
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,24 +19,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -42,109 +48,166 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bh2xol.todo.core.i18n.tr
 import com.bh2xol.todo.core.model.PomodoroSession
 import com.bh2xol.todo.core.model.TodoItem
+import com.bh2xol.todo.core.ui.AppPageHeader
+import com.bh2xol.todo.core.ui.AppSoftBadge
+import com.bh2xol.todo.core.ui.AppSpacing
 import kotlinx.coroutines.delay
 import java.time.LocalDate
-import java.util.UUID
 
 /**
- * Pomodoro Focus Mode screen:
- * - Default Focus countdown with center remaining time and outer circular ring shrinking with remaining ratio
- * - Selectable linked Todo task
- * - Top-right Statistics button opening Focus Time, Task Breakdown, Y/M/D summary, Annual Heatmap, and Y/M/W Trend Bar Chart
+ * Serene, minimalist Pomodoro Focus Mode screen backed by an app-level [PomodoroTimerController]
+ * so switching tabs never interrupts a running focus session.
  */
 @Composable
 fun PomodoroScreen(
+    controller: PomodoroTimerController,
     allItems: List<TodoItem>,
     sessions: List<PomodoroSession>,
-    preselectedTaskId: String?,
-    onRecordSession: (PomodoroSession) -> Unit,
+    onSessionCompleted: (PomodoroSession) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var focusMinutes by remember { mutableIntStateOf(25) }
-    var remainingSeconds by remember(focusMinutes) { mutableIntStateOf(focusMinutes * 60) }
-    var isRunning by remember { mutableStateOf(false) }
-    var startedAtMillis by remember { mutableStateOf<Long?>(null) }
-    var linkedTaskId by remember(preselectedTaskId) { mutableStateOf(preselectedTaskId) }
     var showTaskPicker by remember { mutableStateOf(false) }
     var showStats by remember { mutableStateOf(false) }
 
     val activeTasks = remember(allItems) { allItems.filter { !it.status.isDoneOrAbandoned } }
-    val linkedTask = activeTasks.firstOrNull { it.id == linkedTaskId } ?: allItems.firstOrNull { it.id == linkedTaskId }
+    val linkedTask = remember(activeTasks, allItems, controller.linkedTaskId) {
+        activeTasks.firstOrNull { it.id == controller.linkedTaskId }
+            ?: allItems.firstOrNull { it.id == controller.linkedTaskId }
+    }
 
-    LaunchedEffect(isRunning) {
-        while (isRunning && remainingSeconds > 0) {
-            delay(1000L)
-            remainingSeconds -= 1
-            if (remainingSeconds == 0) {
-                isRunning = false
-                val now = System.currentTimeMillis()
-                onRecordSession(
-                    PomodoroSession(
-                        id = UUID.randomUUID().toString(),
-                        taskId = linkedTaskId,
-                        durationMinutes = focusMinutes,
-                        startedAtMillis = startedAtMillis ?: (now - focusMinutes * 60_000L),
-                        completedAtMillis = now,
-                    )
-                )
-            }
+    LaunchedEffect(controller.isRunning) {
+        while (controller.isRunning) {
+            delay(500L)
+            controller.tick(System.currentTimeMillis())?.let(onSessionCompleted)
         }
     }
 
-    val totalSeconds = (focusMinutes * 60).coerceAtLeast(1)
-    val sweepFraction = (remainingSeconds.toFloat() / totalSeconds.toFloat()).coerceIn(0f, 1f)
+    val totalSeconds = (controller.focusMinutes * 60).coerceAtLeast(1)
+    val targetFraction = (controller.remainingSeconds.toFloat() / totalSeconds.toFloat()).coerceIn(0f, 1f)
+    val sweepFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = tween(durationMillis = 320),
+        label = "pomodoro_ring_sweep",
+    )
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(18.dp),
+            .padding(AppSpacing.pagePadPad),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("番茄钟 · 专注模式", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            IconButton(onClick = { showStats = true }) {
-                Icon(Icons.Default.BarChart, contentDescription = "专注统计")
-            }
-        }
+        AppPageHeader(
+            title = tr("pomodoro.title", "专注"),
+            actions = {
+                IconButton(onClick = { showStats = true }) {
+                    Icon(
+                        imageVector = Icons.Outlined.BarChart,
+                        contentDescription = tr("pomodoro.stats", "专注统计"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+        )
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(AppSpacing.xs))
 
-        // Task selector
+        // Subtle task selector pill
         Box {
-            OutlinedButton(onClick = { showTaskPicker = true }) {
-                Text(linkedTask?.title ?: "选择关联任务（可选）")
+            Surface(
+                onClick = { showTaskPicker = true },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 280.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.TaskAlt,
+                        contentDescription = null,
+                        tint = if (linkedTask != null) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = linkedTask?.title ?: tr("pomodoro.free_focus", "自由专注"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
-            DropdownMenu(expanded = showTaskPicker, onDismissRequest = { showTaskPicker = false }) {
+
+            DropdownMenu(
+                expanded = showTaskPicker,
+                onDismissRequest = { showTaskPicker = false },
+            ) {
                 DropdownMenuItem(
-                    text = { Text("不关联任务（自由专注）") },
+                    text = {
+                        Text(
+                            text = tr("pomodoro.free_focus", "自由专注"),
+                            fontWeight = if (controller.linkedTaskId == null) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (controller.linkedTaskId == null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    },
                     onClick = {
-                        linkedTaskId = null
+                        controller.selectTask(null)
                         showTaskPicker = false
                     },
                 )
                 activeTasks.take(20).forEach { task ->
+                    val isSelected = task.id == controller.linkedTaskId
                     DropdownMenuItem(
-                        text = { Text(task.title) },
+                        text = {
+                            Text(
+                                text = task.title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                        },
                         onClick = {
-                            linkedTaskId = task.id
+                            controller.selectTask(task.id)
                             showTaskPicker = false
                         },
                     )
@@ -154,12 +217,15 @@ fun PomodoroScreen(
 
         Spacer(Modifier.weight(1f))
 
-        // Center countdown inside outer shrinking circle circumference
-        Box(modifier = Modifier.size(250.dp), contentAlignment = Alignment.Center) {
-            val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+        // Slim circular progress ring with crisp timer display
+        Box(
+            modifier = Modifier.size(260.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
             val ringColor = MaterialTheme.colorScheme.primary
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val stroke = 14.dp.toPx()
+            Canvas(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+                val stroke = 10.dp.toPx()
                 drawArc(
                     color = trackColor,
                     startAngle = -90f,
@@ -167,78 +233,131 @@ fun PomodoroScreen(
                     useCenter = false,
                     style = Stroke(width = stroke, cap = StrokeCap.Round),
                 )
-                drawArc(
-                    color = ringColor,
-                    startAngle = -90f,
-                    sweepAngle = 360f * sweepFraction,
-                    useCenter = false,
-                    style = Stroke(width = stroke, cap = StrokeCap.Round),
-                )
+                if (sweepFraction > 0f) {
+                    drawArc(
+                        color = ringColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f * sweepFraction,
+                        useCenter = false,
+                        style = Stroke(width = stroke, cap = StrokeCap.Round),
+                    )
+                }
             }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                val mins = remainingSeconds / 60
-                val secs = remainingSeconds % 60
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val mins = controller.remainingSeconds / 60
+                val secs = controller.remainingSeconds % 60
                 Text(
                     text = "%02d:%02d".format(mins, secs),
-                    fontSize = 44.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 52.sp,
+                    fontWeight = FontWeight.Light,
+                    letterSpacing = 1.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.displayMedium.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
                 )
                 Text(
-                    text = if (isRunning) "专注中..." else "准备专注",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(20.dp))
-
-        // Duration presets
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(15, 25, 45, 60).forEach { mins ->
-                FilterChip(
-                    selected = focusMinutes == mins,
-                    onClick = {
-                        if (!isRunning) {
-                            focusMinutes = mins
-                            remainingSeconds = mins * 60
-                        }
+                    text = if (controller.isRunning) {
+                        tr("pomodoro.focusing", "专注中")
+                    } else {
+                        tr("pomodoro.ready", "准备开始")
                     },
-                    label = { Text("${mins}m") },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (controller.isRunning) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(28.dp))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Clean duration preset pills
+        Row(
+            modifier = Modifier.alpha(if (controller.isRunning) 0.45f else 1f),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            listOf(15, 25, 45, 60).forEach { mins ->
+                val selected = controller.focusMinutes == mins
+                Surface(
+                    shape = CircleShape,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(enabled = !controller.isRunning) {
+                            controller.selectDuration(mins)
+                        },
+                ) {
+                    Text(
+                        text = "${mins}m",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        // Primary Start/Pause pill button + subtle Reset icon button
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Button(
-                onClick = {
-                    if (!isRunning && remainingSeconds == 0) {
-                        remainingSeconds = focusMinutes * 60
-                    }
-                    if (!isRunning && startedAtMillis == null) {
-                        startedAtMillis = System.currentTimeMillis()
-                    }
-                    isRunning = !isRunning
-                },
+                onClick = { controller.toggleStartPause() },
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 12.dp),
+                modifier = Modifier.height(48.dp),
             ) {
-                Icon(if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text(if (isRunning) "暂停" else "开始专注")
+                Icon(
+                    imageVector = if (controller.isRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (controller.isRunning) {
+                        tr("pomodoro.pause", "暂停")
+                    } else {
+                        tr("pomodoro.start", "开始专注")
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                )
             }
 
-            OutlinedButton(
-                onClick = {
-                    isRunning = false
-                    startedAtMillis = null
-                    remainingSeconds = focusMinutes * 60
-                },
+            Surface(
+                onClick = { controller.reset() },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier.size(48.dp),
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = null)
-                Spacer(Modifier.width(4.dp))
-                Text("重置")
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = tr("pomodoro.reset", "重置"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
 
@@ -260,102 +379,228 @@ private fun PomodoroStatsDialog(
     allItems: List<TodoItem>,
     onDismiss: () -> Unit,
 ) {
-    val today = LocalDate.now()
+    val today = remember { LocalDate.now() }
     var granularity by remember { mutableStateOf(TrendGranularity.WEEK) }
     val heatmap = remember(sessions, today.year) { PomodoroStats.yearlyHeatmap(today.year, sessions) }
     val bars = remember(granularity, sessions) { PomodoroStats.trendBars(granularity, sessions, today) }
     val taskSummaries = remember(sessions, allItems) { PomodoroStats.summarizeByTask(sessions, allItems) }
 
     val todayMinutes = heatmap[today] ?: 0
-    val monthMinutes = heatmap.entries.filter { it.key.year == today.year && it.key.month == today.month }.sumOf { it.value }
-    val yearMinutes = heatmap.values.sum()
+    val monthMinutes = remember(heatmap, today) {
+        heatmap.entries
+            .filter { it.key.year == today.year && it.key.month == today.month }
+            .sumOf { it.value }
+    }
+    val yearMinutes = remember(heatmap) { heatmap.values.sum() }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("专注统计（年/月/日 · 热力图 · 趋势）") },
+        title = {
+            Text(
+                text = tr("pomodoro.stats", "专注统计"),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
         text = {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().height(420.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(430.dp),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.lg),
             ) {
-                item {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatMiniCard("今日", "${todayMinutes}m", Modifier.weight(1f))
-                        StatMiniCard("本月", "${monthMinutes}m", Modifier.weight(1f))
-                        StatMiniCard("今年", "${yearMinutes}m", Modifier.weight(1f))
-                    }
-                }
-
-                item {
-                    Text("${today.year} 年度热力图（年记）", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    Spacer(Modifier.height(6.dp))
-                    AnnualHeatmapGrid(year = today.year, dayMinutes = heatmap)
-                }
-
+                // 3-column summary cards
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
                     ) {
-                        Text("趋势柱状图", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        SingleChoiceSegmentedButtonRow {
-                            listOf(
-                                TrendGranularity.WEEK to "周",
-                                TrendGranularity.MONTH to "月",
-                                TrendGranularity.YEAR to "年",
-                            ).forEachIndexed { i, (g, label) ->
-                                SegmentedButton(
-                                    selected = granularity == g,
-                                    onClick = { granularity = g },
-                                    shape = SegmentedButtonDefaults.itemShape(i, 3),
-                                ) { Text(label, fontSize = 11.sp) }
+                        StatMiniCard(
+                            label = tr("date.today", "今天"),
+                            value = "${todayMinutes}m",
+                            modifier = Modifier.weight(1f),
+                        )
+                        StatMiniCard(
+                            label = tr("calendar.month", "月"),
+                            value = "${monthMinutes}m",
+                            modifier = Modifier.weight(1f),
+                        )
+                        StatMiniCard(
+                            label = tr("calendar.year", "年"),
+                            value = "${yearMinutes}m",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                // Crisp annual heatmap
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+                        Text(
+                            text = "${today.year}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Box(modifier = Modifier.padding(AppSpacing.md)) {
+                                AnnualHeatmapGrid(year = today.year, dayMinutes = heatmap)
                             }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    TrendBarChart(bars = bars)
                 }
 
+                // Trend bar chart
                 item {
-                    Text("任务专注明细（共 ${sessions.size} 次）", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = tr("pomodoro.stats", "专注统计"),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            SingleChoiceSegmentedButtonRow {
+                                listOf(
+                                    TrendGranularity.WEEK to tr("calendar.week", "周"),
+                                    TrendGranularity.MONTH to tr("calendar.month", "月"),
+                                    TrendGranularity.YEAR to tr("calendar.year", "年"),
+                                ).forEachIndexed { i, (g, label) ->
+                                    SegmentedButton(
+                                        selected = granularity == g,
+                                        onClick = { granularity = g },
+                                        shape = SegmentedButtonDefaults.itemShape(i, 3),
+                                    ) {
+                                        Text(label, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Box(modifier = Modifier.padding(AppSpacing.md)) {
+                                TrendBarChart(bars = bars)
+                            }
+                        }
+                    }
                 }
-                items(taskSummaries) { summary ->
+
+                // Task focus breakdown
+                item {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
                     ) {
-                        Text(summary.title, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        Text("${summary.totalMinutes} 分钟 (${summary.sessionCount}次)", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = tr("nav.todo", "待办"),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        AppSoftBadge(text = "${sessions.size}")
+                    }
+                }
+
+                if (taskSummaries.isEmpty()) {
+                    item {
+                        Text(
+                            text = tr("pomodoro.empty", "暂无专注记录"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        )
+                    }
+                } else {
+                    items(taskSummaries) { summary ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = summary.title,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(AppSpacing.sm))
+                                Text(
+                                    text = "${summary.totalMinutes}m · ${summary.sessionCount}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(tr("action.close", "关闭"))
+            }
+        },
     )
 }
 
 @Composable
-private fun StatMiniCard(label: String, value: String, modifier: Modifier = Modifier) {
-    Surface(modifier = modifier, shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(modifier = Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.primary)
+private fun StatMiniCard(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
     }
 }
 
 @Composable
-private fun AnnualHeatmapGrid(year: Int, dayMinutes: Map<LocalDate, Int>) {
+private fun AnnualHeatmapGrid(
+    year: Int,
+    dayMinutes: Map<LocalDate, Int>,
+) {
     val start = LocalDate.of(year, 1, 1)
     val totalDays = start.lengthOfYear()
     val weeks = (totalDays + 6) / 7
     val primary = MaterialTheme.colorScheme.primary
-    val emptyBg = MaterialTheme.colorScheme.surfaceContainerHighest
+    val emptyBg = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f)
 
     Row(
         modifier = Modifier
@@ -372,8 +617,8 @@ private fun AnnualHeatmapGrid(year: Int, dayMinutes: Map<LocalDate, Int>) {
                         val mins = dayMinutes[date] ?: 0
                         val color = when {
                             mins == 0 -> emptyBg
-                            mins < 30 -> primary.copy(alpha = 0.35f)
-                            mins < 90 -> primary.copy(alpha = 0.65f)
+                            mins < 30 -> primary.copy(alpha = 0.30f)
+                            mins < 90 -> primary.copy(alpha = 0.62f)
                             else -> primary
                         }
                         Box(
@@ -392,12 +637,15 @@ private fun AnnualHeatmapGrid(year: Int, dayMinutes: Map<LocalDate, Int>) {
 @Composable
 private fun TrendBarChart(bars: List<TrendBarPoint>) {
     val maxVal = (bars.maxOfOrNull { it.minutes } ?: 0).coerceAtLeast(1)
+    val primary = MaterialTheme.colorScheme.primary
+    val emptyBar = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(110.dp)
+            .height(112.dp)
             .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
         bars.forEach { bar ->
@@ -408,17 +656,27 @@ private fun TrendBarChart(bars: List<TrendBarPoint>) {
                 modifier = Modifier.width(24.dp),
             ) {
                 if (bar.minutes > 0) {
-                    Text("${bar.minutes}", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = "${bar.minutes}",
+                        fontSize = 9.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(2.dp))
                 }
                 Box(
                     modifier = Modifier
-                        .width(14.dp)
-                        .height((70f * ratio).coerceAtLeast(4f).dp)
+                        .width(12.dp)
+                        .height((68f * ratio).coerceAtLeast(4f).dp)
                         .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
-                        .background(if (bar.minutes > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest),
+                        .background(if (bar.minutes > 0) primary else emptyBar),
                 )
-                Spacer(Modifier.height(3.dp))
-                Text(bar.label, fontSize = 9.sp, maxLines = 1)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = bar.label,
+                    fontSize = 9.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
             }
         }
     }

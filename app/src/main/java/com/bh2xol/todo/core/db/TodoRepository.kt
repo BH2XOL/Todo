@@ -2,6 +2,7 @@ package com.bh2xol.todo.core.db
 
 import android.content.ContentValues
 import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
 import com.bh2xol.todo.core.model.CountdownItem
 import com.bh2xol.todo.core.model.FolderKind
 import com.bh2xol.todo.core.model.HabitItem
@@ -15,7 +16,13 @@ import com.bh2xol.todo.core.model.TimeValidationResult
 import com.bh2xol.todo.core.model.TodoFolder
 import com.bh2xol.todo.core.model.TodoItem
 import org.json.JSONArray
-import org.json.JSONObject
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
+import java.util.UUID
 
 sealed interface SaveItemResult {
     data class Success(val item: TodoItem) : SaveItemResult
@@ -48,8 +55,16 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
     }
 
     fun upsertFolder(folder: TodoFolder) {
-        val db = dbHelper.writableDatabase
-        db.insertWithOnConflict("folders", null, folder.toValues(), android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+        upsertRow("folders", folder.id, folder.toValues())
+    }
+
+    fun renameFolder(folderId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        val cv = ContentValues().apply {
+            put("name", trimmed)
+        }
+        dbHelper.writableDatabase.update("folders", cv, "id = ?", arrayOf(folderId))
     }
 
     fun deleteFolder(folderId: String) {
@@ -83,6 +98,12 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
         )
 
     fun saveItem(item: TodoItem): SaveItemResult {
+        if (item.startAtMillis != null && item.endAtMillis != null && item.startAtMillis > item.endAtMillis) {
+            return SaveItemResult.InvalidTime(
+                TimeValidationResult.InvalidOrder(item.startAtMillis, item.endAtMillis)
+            )
+        }
+
         val all = listAllItems()
         val byId = all.associateBy { it.id }
 
@@ -110,13 +131,43 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
             }
         }
 
-        dbHelper.writableDatabase.insertWithOnConflict(
-            "todo_items",
-            null,
-            item.toValues(),
-            android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
-        )
+        upsertRow("todo_items", item.id, item.toValues())
         return SaveItemResult.Success(item)
+    }
+
+    fun duplicateSubtree(
+        rootId: String,
+        titleTransform: (String) -> String,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): TodoItem? {
+        val all = listAllItems()
+        val root = all.firstOrNull { it.id == rootId } ?: return null
+        val descendants = TimeConstraintValidator.collectDescendants(rootId, all)
+        val subtree = listOf(root) + descendants
+        val idMap = subtree.associate { it.id to UUID.randomUUID().toString() }
+
+        val copies = subtree.map { orig ->
+            val isRoot = orig.id == root.id
+            orig.copy(
+                id = idMap.getValue(orig.id),
+                parentId = if (isRoot) orig.parentId else idMap[orig.parentId],
+                title = if (isRoot) titleTransform(orig.title) else orig.title,
+                createdAtMillis = nowMillis,
+                updatedAtMillis = nowMillis,
+            )
+        }
+
+        val db = dbHelper.writableDatabase
+        db.beginTransaction()
+        try {
+            copies.forEach { copy ->
+                db.insertOrThrow("todo_items", null, copy.toValues())
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return copies.first()
     }
 
     fun moveIdeaToFolder(rootItemId: String, targetFolderId: String, nowMillis: Long = System.currentTimeMillis()) {
@@ -146,23 +197,53 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
     }
 
     /**
-     * Re-activate completed daily repeating tasks once the effective day rolls past their completion timestamp.
+     * Re-activate completed repeating tasks once the effective date rolls past their completion period.
+     * Kept for backward compatibility; delegates to [rolloverRepeatingTasks].
      */
     fun rolloverDailyTasks(currentDayStartMillis: Long, nowMillis: Long = System.currentTimeMillis()): Int {
-        val candidates = listAllItems().filter {
-            it.repeatRule == RepeatRule.DAILY &&
-                it.status == TaskStatus.COMPLETED &&
-                (it.completedAtMillis ?: 0L) < currentDayStartMillis
+        val zone = ZoneId.systemDefault()
+        val effectiveDate = Instant.ofEpochMilli(currentDayStartMillis).atZone(zone).toLocalDate()
+        return rolloverRepeatingTasks(effectiveDate = effectiveDate, zone = zone, nowMillis = nowMillis)
+    }
+
+    /**
+     * Re-activate completed repeating tasks (DAILY, WEEKLY, MONTHLY, YEARLY) whose completion timestamp
+     * falls before the current period start, advancing any scheduled timestamps into the current period.
+     */
+    fun rolloverRepeatingTasks(
+        effectiveDate: LocalDate,
+        zone: ZoneId = ZoneId.systemDefault(),
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Int {
+        val candidates = listAllItems().mapNotNull { item ->
+            if (item.repeatRule == RepeatRule.NONE || item.status != TaskStatus.COMPLETED) {
+                return@mapNotNull null
+            }
+            val periodStartDate = periodStartFor(effectiveDate, item.repeatRule)
+            val periodStartMillis = periodStartDate.atStartOfDay(zone).toInstant().toEpochMilli()
+            if ((item.completedAtMillis ?: 0L) >= periodStartMillis) {
+                return@mapNotNull null
+            }
+            item to periodStartDate
         }
         if (candidates.isEmpty()) return 0
+
         val db = dbHelper.writableDatabase
         db.beginTransaction()
         try {
-            candidates.forEach { item ->
+            candidates.forEach { (item, periodStartDate) ->
+                val steps = computeAdvanceSteps(item, periodStartDate, zone)
+                val newStart = item.startAtMillis?.let { advanceMillis(it, item.repeatRule, steps, zone) }
+                val newEnd = item.endAtMillis?.let { advanceMillis(it, item.repeatRule, steps, zone) }
+                val newReminder = item.reminderAtMillis?.let { advanceMillis(it, item.repeatRule, steps, zone) }
+
                 val cv = ContentValues().apply {
                     put("status", TaskStatus.ACTIVE.name)
                     putNull("completed_at_millis")
                     put("updated_at_millis", nowMillis)
+                    if (newStart != null) put("start_at_millis", newStart) else putNull("start_at_millis")
+                    if (newEnd != null) put("end_at_millis", newEnd) else putNull("end_at_millis")
+                    if (newReminder != null) put("reminder_at_millis", newReminder) else putNull("reminder_at_millis")
                 }
                 db.update("todo_items", cv, "id = ?", arrayOf(item.id))
             }
@@ -174,19 +255,7 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
     }
 
     fun recordPomodoro(session: PomodoroSession) {
-        val cv = ContentValues().apply {
-            put("id", session.id)
-            if (session.taskId != null) put("task_id", session.taskId) else putNull("task_id")
-            put("duration_minutes", session.durationMinutes)
-            put("started_at_millis", session.startedAtMillis)
-            put("completed_at_millis", session.completedAtMillis)
-        }
-        dbHelper.writableDatabase.insertWithOnConflict(
-            "pomodoro_sessions",
-            null,
-            cv,
-            android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
-        )
+        upsertRow("pomodoro_sessions", session.id, session.toValues())
     }
 
     fun listPomodoroSessions(): List<PomodoroSession> {
@@ -217,19 +286,11 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
     }
 
     fun upsertHabit(habit: HabitItem) {
-        val cv = ContentValues().apply {
-            put("id", habit.id)
-            put("name", habit.name)
-            put("target_per_week", habit.targetPerWeek)
-            put("color_hex", habit.colorHex)
-            put("created_at_millis", habit.createdAtMillis)
-        }
-        dbHelper.writableDatabase.insertWithOnConflict(
-            "habits",
-            null,
-            cv,
-            android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
-        )
+        upsertRow("habits", habit.id, habit.toValues())
+    }
+
+    fun deleteHabit(habitId: String) {
+        dbHelper.writableDatabase.delete("habits", "id = ?", arrayOf(habitId))
     }
 
     fun toggleHabitLog(habitId: String, dateEpochDay: Long, nowMillis: Long = System.currentTimeMillis()) {
@@ -284,20 +345,11 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
     }
 
     fun upsertCountdown(item: CountdownItem) {
-        val cv = ContentValues().apply {
-            put("id", item.id)
-            put("title", item.title)
-            put("target_date_epoch_day", item.targetDateEpochDay)
-            put("repeat_yearly", if (item.repeatYearly) 1 else 0)
-            put("is_pinned", if (item.isPinned) 1 else 0)
-            put("color_hex", item.colorHex)
-        }
-        dbHelper.writableDatabase.insertWithOnConflict(
-            "countdowns",
-            null,
-            cv,
-            android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE,
-        )
+        upsertRow("countdowns", item.id, item.toValues())
+    }
+
+    fun deleteCountdown(countdownId: String) {
+        dbHelper.writableDatabase.delete("countdowns", "id = ?", arrayOf(countdownId))
     }
 
     fun listCountdowns(): List<CountdownItem> {
@@ -327,56 +379,156 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
         return out
     }
 
-    /** Export full local database snapshot as JSON for local backup before third-party imports. */
-    fun exportBackupJson(exportedAtMillis: Long = System.currentTimeMillis()): String {
-        val root = JSONObject()
-        root.put("schemaVersion", 1)
-        root.put("exportedAtMillis", exportedAtMillis)
+    /** Export full 6-table local database snapshot as JSON for local backup. */
+    fun exportBackupJson(exportedAtMillis: Long = System.currentTimeMillis()): String =
+        BackupJsonCodec.encode(
+            folders = listFolders(includeHidden = true),
+            items = listAllItems(),
+            pomodoroSessions = listPomodoroSessions(),
+            habits = listHabits(),
+            habitLogs = listHabitLogs(),
+            countdowns = listCountdowns(),
+            exportedAtMillis = exportedAtMillis,
+        )
 
-        val foldersArr = JSONArray()
-        listFolders(includeHidden = true).forEach { f ->
-            foldersArr.put(
-                JSONObject()
-                    .put("id", f.id)
-                    .put("name", f.name)
-                    .put("kind", f.kind.name)
-                    .put("isPinned", f.isPinned)
-                    .put("sortOrder", f.sortOrder)
-                    .put("isHidden", f.isHidden)
-                    .put("colorHex", f.colorHex)
+    /**
+     * Validate and restore a full 6-table JSON backup inside a single SQLite transaction.
+     * Clears tables in reverse FK order and inserts in topological FK order.
+     */
+    fun importBackupJson(rawJson: String): Result<BackupRestoreSummary> {
+        val snapshot = BackupJsonCodec.decode(rawJson).getOrElse { return Result.failure(it) }
+        val orderedItems = sortItemsTopologically(snapshot.items)
+        val db = dbHelper.writableDatabase
+        return runCatching {
+            db.beginTransaction()
+            try {
+                // Clear in reverse FK order
+                db.delete("habit_logs", null, null)
+                db.delete("habits", null, null)
+                db.delete("pomodoro_sessions", null, null)
+                db.delete("todo_items", null, null)
+                db.delete("folders", null, null)
+                db.delete("countdowns", null, null)
+
+                // Insert in topological FK order
+                snapshot.folders.forEach { folder ->
+                    db.insertOrThrow("folders", null, folder.toValues())
+                }
+                orderedItems.forEach { item ->
+                    db.insertOrThrow("todo_items", null, item.toValues())
+                }
+                snapshot.pomodoroSessions.forEach { session ->
+                    db.insertOrThrow("pomodoro_sessions", null, session.toValues())
+                }
+                snapshot.habits.forEach { habit ->
+                    db.insertOrThrow("habits", null, habit.toValues())
+                }
+                snapshot.habitLogs.forEach { log ->
+                    db.insertOrThrow("habit_logs", null, log.toValues())
+                }
+                snapshot.countdowns.forEach { countdown ->
+                    db.insertOrThrow("countdowns", null, countdown.toValues())
+                }
+
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+            BackupRestoreSummary(
+                folders = snapshot.folders.size,
+                items = orderedItems.size,
+                pomodoroSessions = snapshot.pomodoroSessions.size,
+                habits = snapshot.habits.size,
+                habitLogs = snapshot.habitLogs.size,
+                countdowns = snapshot.countdowns.size,
             )
         }
-        root.put("folders", foldersArr)
+    }
 
-        val itemsArr = JSONArray()
-        listAllItems().forEach { item ->
-            itemsArr.put(
-                JSONObject()
-                    .put("id", item.id)
-                    .put("folderId", item.folderId)
-                    .put("parentId", item.parentId)
-                    .put("title", item.title)
-                    .put("note", item.note)
-                    .put("isNoteMode", item.isNoteMode)
-                    .put("priority", item.priority.name)
-                    .put("status", item.status.name)
-                    .put("isPinned", item.isPinned)
-                    .put("colorHex", item.colorHex)
-                    .put("startAtMillis", item.startAtMillis)
-                    .put("endAtMillis", item.endAtMillis)
-                    .put("isRangeMode", item.isRangeMode)
-                    .put("reminderAtMillis", item.reminderAtMillis)
-                    .put("repeatRule", item.repeatRule.name)
-                    .put("tags", JSONArray(item.tags))
-                    .put("attachments", JSONArray(item.attachments))
-                    .put("sortOrder", item.sortOrder)
-                    .put("completedAtMillis", item.completedAtMillis)
-                    .put("createdAtMillis", item.createdAtMillis)
-                    .put("updatedAtMillis", item.updatedAtMillis)
-            )
+    /**
+     * Safe upsert that updates in place first and only inserts if no row existed.
+     * Avoids SQLite CONFLICT_REPLACE delete-then-insert behavior that triggers ON DELETE CASCADE / SET NULL.
+     */
+    private fun upsertRow(
+        table: String,
+        id: String,
+        values: ContentValues,
+        db: SQLiteDatabase = dbHelper.writableDatabase,
+    ) {
+        val updated = db.update(table, values, "id = ?", arrayOf(id))
+        if (updated == 0) {
+            db.insertOrThrow(table, null, values)
         }
-        root.put("items", itemsArr)
-        return root.toString(2)
+    }
+
+    private fun periodStartFor(effectiveDate: LocalDate, rule: RepeatRule): LocalDate = when (rule) {
+        RepeatRule.DAILY -> effectiveDate
+        RepeatRule.WEEKLY -> effectiveDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        RepeatRule.MONTHLY -> effectiveDate.withDayOfMonth(1)
+        RepeatRule.YEARLY -> effectiveDate.withDayOfYear(1)
+        RepeatRule.NONE -> effectiveDate
+    }
+
+    private fun computeAdvanceSteps(item: TodoItem, periodStartDate: LocalDate, zone: ZoneId): Long {
+        val anchor = item.startAtMillis ?: item.endAtMillis ?: item.reminderAtMillis ?: return 0L
+        val anchorDate = Instant.ofEpochMilli(anchor).atZone(zone).toLocalDate()
+        if (!anchorDate.isBefore(periodStartDate)) return 0L
+        return when (item.repeatRule) {
+            RepeatRule.DAILY -> ChronoUnit.DAYS.between(anchorDate, periodStartDate).coerceAtLeast(1L)
+            RepeatRule.WEEKLY -> ((ChronoUnit.DAYS.between(anchorDate, periodStartDate) + 6L) / 7L).coerceAtLeast(1L)
+            RepeatRule.MONTHLY -> {
+                var steps = ChronoUnit.MONTHS.between(anchorDate, periodStartDate).coerceAtLeast(1L)
+                while (anchorDate.plusMonths(steps).isBefore(periodStartDate)) steps++
+                steps
+            }
+            RepeatRule.YEARLY -> {
+                var steps = ChronoUnit.YEARS.between(anchorDate, periodStartDate).coerceAtLeast(1L)
+                while (anchorDate.plusYears(steps).isBefore(periodStartDate)) steps++
+                steps
+            }
+            RepeatRule.NONE -> 0L
+        }
+    }
+
+    private fun advanceMillis(millis: Long, rule: RepeatRule, steps: Long, zone: ZoneId): Long {
+        if (steps <= 0L) return millis
+        val zdt = Instant.ofEpochMilli(millis).atZone(zone)
+        val next = when (rule) {
+            RepeatRule.DAILY -> zdt.plusDays(steps)
+            RepeatRule.WEEKLY -> zdt.plusWeeks(steps)
+            RepeatRule.MONTHLY -> zdt.plusMonths(steps)
+            RepeatRule.YEARLY -> zdt.plusYears(steps)
+            RepeatRule.NONE -> zdt
+        }
+        return next.toInstant().toEpochMilli()
+    }
+
+    private fun sortItemsTopologically(items: List<TodoItem>): List<TodoItem> {
+        val itemIds = items.map { it.id }.toSet()
+        val remaining = items.toMutableList()
+        val emitted = HashSet<String>(items.size)
+        val result = ArrayList<TodoItem>(items.size)
+
+        while (remaining.isNotEmpty()) {
+            val iter = remaining.iterator()
+            var progressed = false
+            while (iter.hasNext()) {
+                val item = iter.next()
+                val parentId = item.parentId
+                if (parentId == null || parentId !in itemIds || parentId in emitted) {
+                    result.add(item)
+                    emitted.add(item.id)
+                    iter.remove()
+                    progressed = true
+                }
+            }
+            if (!progressed) {
+                // Cycle fallback: append remaining items in original order
+                result.addAll(remaining)
+                break
+            }
+        }
+        return result
     }
 
     private fun TodoFolder.toValues() = ContentValues().apply {
@@ -411,6 +563,37 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
         if (completedAtMillis != null) put("completed_at_millis", completedAtMillis) else putNull("completed_at_millis")
         put("created_at_millis", createdAtMillis)
         put("updated_at_millis", updatedAtMillis)
+    }
+
+    private fun PomodoroSession.toValues() = ContentValues().apply {
+        put("id", id)
+        if (taskId != null) put("task_id", taskId) else putNull("task_id")
+        put("duration_minutes", durationMinutes)
+        put("started_at_millis", startedAtMillis)
+        put("completed_at_millis", completedAtMillis)
+    }
+
+    private fun HabitItem.toValues() = ContentValues().apply {
+        put("id", id)
+        put("name", name)
+        put("target_per_week", targetPerWeek)
+        put("color_hex", colorHex)
+        put("created_at_millis", createdAtMillis)
+    }
+
+    private fun HabitLog.toValues() = ContentValues().apply {
+        put("habit_id", habitId)
+        put("date_epoch_day", dateEpochDay)
+        put("completed_at_millis", completedAtMillis)
+    }
+
+    private fun CountdownItem.toValues() = ContentValues().apply {
+        put("id", id)
+        put("title", title)
+        put("target_date_epoch_day", targetDateEpochDay)
+        put("repeat_yearly", if (repeatYearly) 1 else 0)
+        put("is_pinned", if (isPinned) 1 else 0)
+        put("color_hex", colorHex)
     }
 
     private fun Cursor.toFolder(): TodoFolder = TodoFolder(

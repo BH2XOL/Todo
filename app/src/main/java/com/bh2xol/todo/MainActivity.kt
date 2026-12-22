@@ -1,7 +1,12 @@
 package com.bh2xol.todo
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -19,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -30,37 +36,62 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.bh2xol.todo.core.db.TodoDatabaseHelper
 import com.bh2xol.todo.core.db.TodoRepository
 import com.bh2xol.todo.core.i18n.I18nManager
+import com.bh2xol.todo.core.i18n.I18nState
+import com.bh2xol.todo.core.i18n.LocalI18n
+import com.bh2xol.todo.core.model.CountdownItem
 import com.bh2xol.todo.core.model.DefaultParentPalette
 import com.bh2xol.todo.core.model.FolderKind
+import com.bh2xol.todo.core.model.HabitItem
+import com.bh2xol.todo.core.model.HabitLog
 import com.bh2xol.todo.core.model.NavModule
+import com.bh2xol.todo.core.model.PomodoroSession
+import com.bh2xol.todo.core.model.TaskStatus
+import com.bh2xol.todo.core.model.TimeConstraintValidator
 import com.bh2xol.todo.core.model.TodoFolder
+import com.bh2xol.todo.core.model.TodoItem
 import com.bh2xol.todo.core.notify.ReminderScheduler
 import com.bh2xol.todo.core.plugin.PluginManager
+import com.bh2xol.todo.core.plugin.PluginRuntime
 import com.bh2xol.todo.core.settings.AppSettingsStore
 import com.bh2xol.todo.core.settings.TimeZoneRolloverPreference
+import com.bh2xol.todo.core.theme.ThemeBackgroundContainer
 import com.bh2xol.todo.core.theme.ThemeStore
 import com.bh2xol.todo.core.theme.TodoAppTheme
+import com.bh2xol.todo.core.ui.AppTimeFormatter
 import com.bh2xol.todo.feature.assistant.AssistantConfigStore
 import com.bh2xol.todo.feature.assistant.AssistantScreen
+import com.bh2xol.todo.feature.assistant.ChatMessage
 import com.bh2xol.todo.feature.calendar.CalendarScreen
 import com.bh2xol.todo.feature.countdown.CountdownScreen
 import com.bh2xol.todo.feature.habit.HabitScreen
 import com.bh2xol.todo.feature.pomodoro.PomodoroScreen
+import com.bh2xol.todo.feature.pomodoro.PomodoroTimerController
 import com.bh2xol.todo.feature.quadrant.QuadrantScreen
 import com.bh2xol.todo.feature.rail.LeftNavigationRail
 import com.bh2xol.todo.feature.rail.NavModuleIcon
@@ -70,7 +101,11 @@ import com.bh2xol.todo.feature.settings.ImportKind
 import com.bh2xol.todo.feature.settings.SettingsScreen
 import com.bh2xol.todo.feature.todo.TodoDirectoryPane
 import com.bh2xol.todo.feature.todo.TodoWorkspaceContent
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -90,15 +125,17 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun TodoRootApp() {
     val ctx = LocalContext.current
+    val appCtx = ctx.applicationContext
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val repository = remember { TodoRepository(TodoDatabaseHelper(ctx)) }
-    val settingsStore = remember { AppSettingsStore(ctx) }
-    val i18n = remember { I18nManager(ctx) }
-    val themeStore = remember { ThemeStore(ctx) }
-    val pluginManager = remember { PluginManager(ctx) }
-    val assistantStore = remember { AssistantConfigStore(ctx) }
+    val repository = remember { TodoRepository(TodoDatabaseHelper(appCtx)) }
+    val settingsStore = remember { AppSettingsStore(appCtx) }
+    val i18n = remember { I18nManager(appCtx) }
+    val themeStore = remember { ThemeStore(appCtx) }
+    val pluginManager = remember { PluginManager(appCtx) }
+    val assistantStore = remember { AssistantConfigStore(appCtx) }
 
     var settings by remember { mutableStateOf(settingsStore.load()) }
     var activePack by remember { mutableStateOf(i18n.currentPack()) }
@@ -108,34 +145,116 @@ fun TodoRootApp() {
     var plugins by remember { mutableStateOf(pluginManager.listPlugins()) }
 
     var dataVersion by remember { mutableIntStateOf(0) }
-    var folders by remember(dataVersion) { mutableStateOf(repository.listFolders()) }
-    var allItems by remember(dataVersion) { mutableStateOf(repository.listAllItems()) }
-    var pomodoroSessions by remember(dataVersion) { mutableStateOf(repository.listPomodoroSessions()) }
-    var habits by remember(dataVersion) { mutableStateOf(repository.listHabits()) }
-    var habitLogs by remember(dataVersion) { mutableStateOf(repository.listHabitLogs()) }
-    var countdowns by remember(dataVersion) { mutableStateOf(repository.listCountdowns()) }
+    var folders by remember { mutableStateOf<List<TodoFolder>>(emptyList()) }
+    var allItems by remember { mutableStateOf<List<TodoItem>>(emptyList()) }
+    var pomodoroSessions by remember { mutableStateOf<List<PomodoroSession>>(emptyList()) }
+    var habits by remember { mutableStateOf<List<HabitItem>>(emptyList()) }
+    var habitLogs by remember { mutableStateOf<List<HabitLog>>(emptyList()) }
+    var countdowns by remember { mutableStateOf<List<CountdownItem>>(emptyList()) }
 
-    var selectedModule by remember { mutableStateOf(NavModule.TODO) }
-    var selectedFolderId by remember { mutableStateOf(TodoFolder.ID_INBOX) }
-    var pomodoroTaskId by remember { mutableStateOf<String?>(null) }
+    // Configuration-change-safe navigation state
+    var selectedModuleName by rememberSaveable { mutableStateOf(NavModule.TODO.name) }
+    val selectedModule = runCatching { NavModule.valueOf(selectedModuleName) }.getOrDefault(NavModule.TODO)
+    fun setSelectedModule(module: NavModule) {
+        selectedModuleName = module.name
+    }
+
+    var selectedFolderId by rememberSaveable { mutableStateOf(TodoFolder.ID_INBOX) }
+    var selectedTodoRootId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // Lifted long-lived state (survives tab switching)
+    val pomodoroController = remember { PomodoroTimerController() }
+    val assistantMessages = remember { mutableStateListOf<ChatMessage>() }
+
     var activeImportKind by remember { mutableStateOf<ImportKind?>(null) }
+    var pendingAttachmentTarget by remember { mutableStateOf<TodoItem?>(null) }
 
-    // Roll over daily repeating tasks on launch
-    LaunchedEffect(Unit) {
-        val zone = if (settings.timeZoneMode == TimeZoneRolloverPreference.CUSTOM) {
-            runCatching { ZoneId.of(settings.customZoneId) }.getOrDefault(ZoneId.systemDefault())
-        } else {
-            ZoneId.systemDefault()
+    fun showToast(msg: String) {
+        scope.launch { snackbarHostState.showSnackbar(msg) }
+    }
+
+    // Async database snapshot loading on IO dispatcher
+    LaunchedEffect(dataVersion) {
+        val snapshot = withContext(Dispatchers.IO) {
+            DbSnapshot(
+                folders = repository.listFolders(),
+                items = repository.listAllItems(),
+                sessions = repository.listPomodoroSessions(),
+                habits = repository.listHabits(),
+                habitLogs = repository.listHabitLogs(),
+                countdowns = repository.listCountdowns(),
+            )
         }
-        val now = LocalDateTime.now(zone)
-        val effectiveDate = if (settings.timeZoneMode == TimeZoneRolloverPreference.CUSTOM && now.hour < settings.customRolloverHour) {
-            now.toLocalDate().minusDays(1)
-        } else {
-            now.toLocalDate()
+        folders = snapshot.folders
+        allItems = snapshot.items
+        pomodoroSessions = snapshot.sessions
+        habits = snapshot.habits
+        habitLogs = snapshot.habitLogs
+        countdowns = snapshot.countdowns
+    }
+
+    fun runRepeatingRollover() {
+        scope.launch(Dispatchers.IO) {
+            val zone = if (settings.timeZoneMode == TimeZoneRolloverPreference.CUSTOM) {
+                runCatching { ZoneId.of(settings.customZoneId) }.getOrDefault(ZoneId.systemDefault())
+            } else {
+                ZoneId.systemDefault()
+            }
+            val now = LocalDateTime.now(zone)
+            val effectiveDate = if (settings.timeZoneMode == TimeZoneRolloverPreference.CUSTOM && now.hour < settings.customRolloverHour) {
+                now.toLocalDate().minusDays(1)
+            } else {
+                now.toLocalDate()
+            }
+            if (repository.rolloverRepeatingTasks(effectiveDate, zone) > 0) {
+                withContext(Dispatchers.Main) { dataVersion++ }
+            }
         }
-        val dayStart = effectiveDate.atStartOfDay(zone).toInstant().toEpochMilli()
-        if (repository.rolloverDailyTasks(dayStart) > 0) {
-            dataVersion++
+    }
+
+    // Check repeating task rollover on launch and every resume
+    DisposableEffect(lifecycleOwner, settings.timeZoneMode, settings.customZoneId, settings.customRolloverHour) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                runRepeatingRollover()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Android 13+ notification runtime permission
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            showToast("未授予通知权限，定时提醒可能无法弹出")
+        }
+    }
+
+    fun ensureNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && settings.enableLocalReminders) {
+            val granted = ContextCompat.checkSelfPermission(
+                ctx,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    fun refreshDataAndScheduleReminders(dispatchPluginEvent: String? = null, eventPayload: JSONObject? = null) {
+        dataVersion++
+        scope.launch(Dispatchers.IO) {
+            val latestItems = repository.listAllItems()
+            ReminderScheduler.rescheduleAll(appCtx, latestItems, settings.enableLocalReminders)
+            if (dispatchPluginEvent != null && eventPayload != null) {
+                PluginRuntime.dispatchEvent(plugins, dispatchPluginEvent, eventPayload)
+            }
+        }
+        if (settings.enableLocalReminders) {
+            ensureNotificationPermissionIfNeeded()
         }
     }
 
@@ -144,14 +263,43 @@ fun TodoRootApp() {
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
-            runCatching {
-                ctx.contentResolver.openOutputStream(uri)?.use { os ->
-                    os.write(repository.exportBackupJson().toByteArray(Charsets.UTF_8))
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val json = repository.exportBackupJson()
+                        ctx.contentResolver.openOutputStream(uri)?.use { os ->
+                            os.write(json.toByteArray(Charsets.UTF_8))
+                        } ?: error("无法写入目标文件")
+                    }
                 }
-            }.onSuccess {
-                scope.launch { snackbarHostState.showSnackbar("本地 JSON 备份导出成功") }
-            }.onFailure { err ->
-                scope.launch { snackbarHostState.showSnackbar("导出失败: ${err.message}") }
+                res.onSuccess { showToast("本地备份已导出") }
+                    .onFailure { err -> showToast("导出失败：${err.message}") }
+            }
+        }
+    }
+
+    // Import JSON backup launcher
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val raw = ctx.contentResolver.openInputStream(uri)
+                            ?.bufferedReader(Charsets.UTF_8)
+                            ?.use { it.readText() }
+                            ?: error("无法读取备份文件")
+                        repository.importBackupJson(raw).getOrThrow()
+                    }
+                }
+                res.onSuccess { summary ->
+                    selectedTodoRootId = null
+                    refreshDataAndScheduleReminders()
+                    showToast("已恢复 ${summary.items} 条任务、${summary.habits} 个习惯、${summary.countdowns} 个纪念日")
+                }.onFailure { err ->
+                    showToast("备份恢复失败：${err.message}")
+                }
             }
         }
     }
@@ -161,12 +309,16 @@ fun TodoRootApp() {
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
-            runCatching {
-                ctx.contentResolver.openOutputStream(uri)?.use { os ->
-                    os.write(i18n.exportDefaultTemplate().toByteArray(Charsets.UTF_8))
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ctx.contentResolver.openOutputStream(uri)?.use { os ->
+                            os.write(i18n.exportDefaultTemplate().toByteArray(Charsets.UTF_8))
+                        } ?: error("无法写入文件")
+                    }
                 }
-            }.onSuccess {
-                scope.launch { snackbarHostState.showSnackbar("语言模板已导出") }
+                res.onSuccess { showToast("语言模板已导出") }
+                    .onFailure { err -> showToast("导出失败：${err.message}") }
             }
         }
     }
@@ -179,350 +331,538 @@ fun TodoRootApp() {
         activeImportKind = null
         if (uri == null) return@rememberLauncherForActivityResult
 
-        when (kind) {
-            ImportKind.THEME_ZIP -> {
-                ctx.contentResolver.openInputStream(uri)?.use { stream ->
-                    themeStore.importThemeZip(stream)
-                        .onSuccess { imported ->
-                            themePack = imported
-                            scope.launch { snackbarHostState.showSnackbar("主题「${imported.name}」已应用") }
-                        }
-                        .onFailure { e ->
-                            scope.launch { snackbarHostState.showSnackbar("主题导入失败: ${e.message}") }
-                        }
+        scope.launch {
+            when (kind) {
+                ImportKind.THEME_ZIP -> {
+                    val res = withContext(Dispatchers.IO) {
+                        ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                            themeStore.importThemeZip(stream)
+                        } ?: Result.failure(IllegalStateException("无法读取主题包"))
+                    }
+                    res.onSuccess { imported ->
+                        themePack = imported
+                        showToast("已应用主题「${imported.name}」")
+                    }.onFailure { e ->
+                        showToast("主题导入失败：${e.message}")
+                    }
                 }
-            }
-            ImportKind.PLUGIN_ZIP -> {
-                ctx.contentResolver.openInputStream(uri)?.use { stream ->
-                    pluginManager.importPluginZip(stream)
-                        .onSuccess { m ->
-                            plugins = pluginManager.listPlugins()
-                            scope.launch { snackbarHostState.showSnackbar("插件「${m.name}」已安装") }
-                        }
-                        .onFailure { e ->
-                            scope.launch { snackbarHostState.showSnackbar("插件导入失败: ${e.message}") }
-                        }
+                ImportKind.PLUGIN_ZIP -> {
+                    val res = withContext(Dispatchers.IO) {
+                        ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                            pluginManager.importPluginZip(stream)
+                        } ?: Result.failure(IllegalStateException("无法读取插件包"))
+                    }
+                    res.onSuccess { m ->
+                        plugins = pluginManager.listPlugins()
+                        showToast("已安装插件「${m.name}」")
+                    }.onFailure { e ->
+                        showToast("插件导入失败：${e.message}")
+                    }
                 }
-            }
-            ImportKind.LANGUAGE_JSON -> {
-                ctx.contentResolver.openInputStream(uri)?.use { stream ->
-                    val raw = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    i18n.importCustomPack(raw)
-                        .onSuccess { p ->
-                            activePack = p
-                            scope.launch { snackbarHostState.showSnackbar("语言包「${p.displayName}」已生效") }
-                        }
-                        .onFailure { e ->
-                            scope.launch { snackbarHostState.showSnackbar("语言包解析失败: ${e.message}") }
-                        }
+                ImportKind.LANGUAGE_JSON -> {
+                    val res = withContext(Dispatchers.IO) {
+                        ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                            val raw = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                            i18n.importCustomPack(raw)
+                        } ?: Result.failure(IllegalStateException("无法读取语言包"))
+                    }
+                    res.onSuccess { p ->
+                        activePack = p
+                        showToast("已切换语言「${p.displayName}」")
+                    }.onFailure { e ->
+                        showToast("语言包解析失败：${e.message}")
+                    }
                 }
             }
         }
     }
 
-    fun showToast(msg: String) {
-        scope.launch { snackbarHostState.showSnackbar(msg) }
+    // SAF real attachment picker
+    val attachmentPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val target = pendingAttachmentTarget
+        pendingAttachmentTarget = null
+        if (uri == null || target == null) return@rememberLauncherForActivityResult
+
+        runCatching {
+            ctx.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+        val displayName = resolveDocumentDisplayName(ctx, uri)
+        val entry = "$displayName|$uri"
+        if (entry !in target.attachments) {
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    repository.saveItem(
+                        target.copy(
+                            attachments = target.attachments + entry,
+                            updatedAtMillis = System.currentTimeMillis(),
+                        )
+                    )
+                }
+                refreshDataAndScheduleReminders()
+                showToast("已添加附件「$displayName」")
+            }
+        }
     }
 
-    fun refreshDataAndScheduleReminders() {
-        dataVersion++
-        if (settings.enableLocalReminders) {
-            repository.listAllItems()
-                .filter { !it.status.isDoneOrAbandoned && it.reminderAtMillis != null }
-                .forEach { item ->
-                    ReminderScheduler.scheduleReminder(ctx, item.id, item.title, item.reminderAtMillis!!)
-                }
+    fun openAttachment(entry: String) {
+        val uriStr = entry.substringAfter("|", entry)
+        runCatching {
+            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            ctx.startActivity(Intent.createChooser(viewIntent, "打开附件"))
+        }.onFailure {
+            showToast("无法打开此附件，文件可能已移动")
         }
+    }
+
+    fun shareImageFile(file: File) {
+        runCatching {
+            val contentUri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            ctx.startActivity(Intent.createChooser(shareIntent, "分享卡片图片"))
+        }.onFailure { err ->
+            showToast("分享图片失败：${err.message}")
+        }
+    }
+
+    fun openItemInTodo(item: TodoItem) {
+        val byId = allItems.associateBy { it.id }
+        val rootId = TimeConstraintValidator.findRootId(item.id, byId)
+        val rootItem = byId[rootId] ?: item
+        selectedFolderId = rootItem.folderId
+        selectedTodoRootId = rootId
+        setSelectedModule(NavModule.TODO)
     }
 
     val dayOfMonth = LocalDate.now().dayOfMonth
     val firstDayOfWeek = settings.weekStart.resolveDayOfWeek()
+    val use24Hour = AppTimeFormatter.is24Hour(ctx, settings.timeFormat)
 
-    TodoAppTheme(themePack = themePack, darkMode = darkMode, useDynamicColor = dynamicColor) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val isWidePad = maxWidth >= 600.dp
+    CompositionLocalProvider(LocalI18n provides I18nState(i18n, activePack)) {
+        TodoAppTheme(themePack = themePack, darkMode = darkMode, useDynamicColor = dynamicColor) {
+            ThemeBackgroundContainer {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val isWidePad = maxWidth >= 600.dp
 
-            val moduleBody: @Composable (Modifier) -> Unit = { bodyMod ->
-                when (selectedModule) {
-                    NavModule.TODO -> {
-                        TodoWorkspaceContent(
-                            repository = repository,
-                            selectedFolderId = selectedFolderId,
-                            folders = folders,
-                            allItems = allItems,
-                            defaultDetailFraction = settings.defaultDetailPaneFraction,
-                            onItemsChanged = { refreshDataAndScheduleReminders() },
-                            onStartPomodoro = { task ->
-                                pomodoroTaskId = task.id
-                                selectedModule = NavModule.POMODORO
-                            },
-                            onShareText = { text ->
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    putExtra(Intent.EXTRA_TEXT, text)
-                                    type = "text/plain"
-                                }
-                                ctx.startActivity(Intent.createChooser(sendIntent, "分享任务"))
-                            },
-                            modifier = bodyMod,
-                        )
-                    }
-                    NavModule.CALENDAR -> CalendarScreen(
-                        allItems = allItems,
-                        firstDayOfWeek = firstDayOfWeek,
-                        onOpenItem = { item ->
-                            selectedFolderId = item.folderId
-                            selectedModule = NavModule.TODO
-                        },
-                        modifier = bodyMod,
-                    )
-                    NavModule.SEARCH -> SearchScreen(
-                        allItems = allItems,
-                        folders = folders,
-                        countdowns = countdowns,
-                        onOpenItem = { item ->
-                            selectedFolderId = item.folderId
-                            selectedModule = NavModule.TODO
-                        },
-                        modifier = bodyMod,
-                    )
-                    NavModule.QUADRANT -> QuadrantScreen(
-                        allItems = allItems,
-                        isCompactPhone = !isWidePad,
-                        onToggleComplete = { item ->
-                            repository.saveItem(item.toggleComplete())
-                            refreshDataAndScheduleReminders()
-                        },
-                        onChangePriority = { item, p ->
-                            repository.saveItem(item.copy(priority = p, updatedAtMillis = System.currentTimeMillis()))
-                            refreshDataAndScheduleReminders()
-                        },
-                        onOpenItem = { item ->
-                            selectedFolderId = item.folderId
-                            selectedModule = NavModule.TODO
-                        },
-                        modifier = bodyMod,
-                    )
-                    NavModule.POMODORO -> PomodoroScreen(
-                        allItems = allItems,
-                        sessions = pomodoroSessions,
-                        preselectedTaskId = pomodoroTaskId,
-                        onRecordSession = { session ->
-                            repository.recordPomodoro(session)
-                            dataVersion++
-                            showToast("已完成 ${session.durationMinutes} 分钟专注")
-                        },
-                        modifier = bodyMod,
-                    )
-                    NavModule.HABIT -> HabitScreen(
-                        habits = habits,
-                        logs = habitLogs,
-                        onAddHabit = { h ->
-                            repository.upsertHabit(h)
-                            dataVersion++
-                        },
-                        onToggleDay = { hid, epochDay ->
-                            repository.toggleHabitLog(hid, epochDay)
-                            dataVersion++
-                        },
-                        modifier = bodyMod,
-                    )
-                    NavModule.COUNTDOWN -> CountdownScreen(
-                        countdowns = countdowns,
-                        onAddCountdown = { cd ->
-                            repository.upsertCountdown(cd)
-                            dataVersion++
-                        },
-                        modifier = bodyMod,
-                    )
-                    NavModule.ASSISTANT -> AssistantScreen(
-                        configStore = assistantStore,
-                        repository = repository,
-                        onDataChanged = { refreshDataAndScheduleReminders() },
-                        modifier = bodyMod,
-                    )
-                    NavModule.SETTINGS -> SettingsScreen(
-                        settings = settings,
-                        i18n = i18n,
-                        activePack = activePack,
-                        themePack = themePack,
-                        darkMode = darkMode,
-                        useDynamicColor = dynamicColor,
-                        plugins = plugins,
-                        folders = folders,
-                        onUpdateSettings = { updated ->
-                            settings = updated
-                            settingsStore.save(updated)
-                        },
-                        onSelectLocale = { locale ->
-                            i18n.setLocale(locale)
-                            activePack = i18n.currentPack()
-                        },
-                        onDarkModeChange = { mode ->
-                            darkMode = mode
-                            themeStore.darkMode = mode
-                        },
-                        onDynamicColorChange = { on ->
-                            dynamicColor = on
-                            themeStore.useDynamicColor = on
-                        },
-                        onRequestImportWithBackupWarning = { kind ->
-                            activeImportKind = kind
-                            val mime = if (kind == ImportKind.LANGUAGE_JSON) "application/json" else "application/zip"
-                            importFileLauncher.launch(arrayOf(mime, "*/*"))
-                        },
-                        onResetTheme = {
-                            themeStore.resetToDefault()
-                            themePack = themeStore.loadActiveTheme()
-                            showToast("已恢复默认主题")
-                        },
-                        onTogglePlugin = { id, enabled ->
-                            pluginManager.setPluginEnabled(id, enabled)
-                            plugins = pluginManager.listPlugins()
-                        },
-                        onDisableAllPlugins = {
-                            pluginManager.disableAllPlugins()
-                            plugins = pluginManager.listPlugins()
-                            showToast("已开启安全模式：禁用全部第三方插件")
-                        },
-                        onUninstallPlugin = { id ->
-                            pluginManager.uninstallPlugin(id)
-                            plugins = pluginManager.listPlugins()
-                        },
-                        onToggleFolderPin = { folder ->
-                            repository.upsertFolder(folder.copy(isPinned = !folder.isPinned))
-                            dataVersion++
-                        },
-                        onExportBackupJson = {
-                            exportBackupLauncher.launch("todo-backup-${LocalDate.now()}.json")
-                        },
-                        onExportLanguageTemplate = {
-                            exportLangLauncher.launch("todo-lang-template.json")
-                        },
-                        onStatusMessage = { msg -> showToast(msg) },
-                        modifier = bodyMod,
-                    )
-                }
-            }
-
-            Scaffold(
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-            ) { innerPadding ->
-                if (isWidePad) {
-                    // Pad layout: In Todo module, [Rail + Todo Directory] = 1/4 width and [Todo Workspace] = 3/4 width
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding),
-                    ) {
-                        if (selectedModule == NavModule.TODO) {
-                            Row(modifier = Modifier.weight(0.25f).fillMaxHeight()) {
-                                LeftNavigationRail(
-                                    selectedModule = selectedModule,
-                                    hiddenModules = settings.hiddenModules,
-                                    showAvatar = settings.showAvatar,
-                                    avatarLabel = settings.avatarLabel,
-                                    onSelectModule = { selectedModule = it },
-                                    onAvatarClick = { selectedModule = NavModule.SETTINGS },
-                                )
-                                TodoDirectoryPane(
-                                    folders = folders,
+                    val moduleBody: @Composable (Modifier) -> Unit = { bodyMod ->
+                        when (selectedModule) {
+                            NavModule.TODO -> {
+                                TodoWorkspaceContent(
+                                    repository = repository,
                                     selectedFolderId = selectedFolderId,
-                                    dayOfMonth = dayOfMonth,
-                                    onSelectFolder = { selectedFolderId = it },
-                                    onCreateFolder = { name ->
-                                        val created = TodoFolder(
-                                            id = UUID.randomUUID().toString(),
-                                            name = name,
-                                            kind = FolderKind.CUSTOM,
-                                            isPinned = false,
-                                            sortOrder = folders.size,
-                                            colorHex = DefaultParentPalette.nextForCount(folders.size),
+                                    selectedRootId = selectedTodoRootId,
+                                    onSelectRootId = { selectedTodoRootId = it },
+                                    folders = folders,
+                                    allItems = allItems,
+                                    defaultDetailFraction = settings.defaultDetailPaneFraction,
+                                    isCompactPhone = !isWidePad,
+                                    firstDayOfWeek = firstDayOfWeek,
+                                    use24Hour = use24Hour,
+                                    onItemsChanged = {
+                                        refreshDataAndScheduleReminders(
+                                            dispatchPluginEvent = "task.updated",
+                                            eventPayload = JSONObject().put("folderId", selectedFolderId),
                                         )
-                                        repository.upsertFolder(created)
-                                        dataVersion++
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    onStartPomodoro = { task ->
+                                        pomodoroController.selectTask(task.id)
+                                        setSelectedModule(NavModule.POMODORO)
+                                    },
+                                    onShareText = { text ->
+                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                            putExtra(Intent.EXTRA_TEXT, text)
+                                            type = "text/plain"
+                                        }
+                                        ctx.startActivity(Intent.createChooser(sendIntent, "分享任务"))
+                                    },
+                                    onShareImageFile = { file -> shareImageFile(file) },
+                                    onPickAttachment = { item ->
+                                        pendingAttachmentTarget = item
+                                        attachmentPickerLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    onOpenAttachment = { entry -> openAttachment(entry) },
+                                    modifier = bodyMod,
                                 )
                             }
-                            Box(modifier = Modifier.weight(0.75f).fillMaxHeight()) {
-                                moduleBody(Modifier.fillMaxSize())
-                            }
-                        } else {
-                            LeftNavigationRail(
-                                selectedModule = selectedModule,
-                                hiddenModules = settings.hiddenModules,
-                                showAvatar = settings.showAvatar,
-                                avatarLabel = settings.avatarLabel,
-                                onSelectModule = { selectedModule = it },
-                                onAvatarClick = { selectedModule = NavModule.SETTINGS },
+                            NavModule.CALENDAR -> CalendarScreen(
+                                allItems = allItems,
+                                firstDayOfWeek = firstDayOfWeek,
+                                isCompactPhone = !isWidePad,
+                                onOpenItem = { item -> openItemInTodo(item) },
+                                modifier = bodyMod,
                             )
-                            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                moduleBody(Modifier.fillMaxSize())
-                            }
-                        }
-                    }
-                } else {
-                    // Phone compact layout: drawer navigation + single-column workspace (Habit/Countdown deferred on phone)
-                    val drawerState = rememberDrawerState(DrawerValue.Closed)
-                    val phoneModules = RailLayoutFilter.visibleModules(settings.hiddenModules, isPhoneCompact = true)
-
-                    ModalNavigationDrawer(
-                        drawerState = drawerState,
-                        modifier = Modifier.padding(innerPadding),
-                        drawerContent = {
-                            ModalDrawerSheet(modifier = Modifier.width(280.dp)) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text("导航", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp))
-                                    phoneModules.forEach { mod ->
-                                        NavigationDrawerItem(
-                                            icon = { NavModuleIcon(module = mod, size = 20.dp) },
-                                            label = { Text(i18n.tr("nav.${mod.key}", activePack)) },
-                                            selected = mod == selectedModule,
-                                            onClick = {
-                                                selectedModule = mod
-                                                scope.launch { drawerState.close() }
-                                            },
+                            NavModule.SEARCH -> SearchScreen(
+                                allItems = allItems,
+                                folders = folders,
+                                countdowns = countdowns,
+                                onOpenItem = { item -> openItemInTodo(item) },
+                                onOpenCountdown = {
+                                    if (isWidePad) {
+                                        setSelectedModule(NavModule.COUNTDOWN)
+                                    } else {
+                                        showToast("纪念日可在横屏或大屏下查看")
+                                    }
+                                },
+                                modifier = bodyMod,
+                            )
+                            NavModule.QUADRANT -> QuadrantScreen(
+                                allItems = allItems,
+                                isCompactPhone = !isWidePad,
+                                onToggleComplete = { item ->
+                                    val updated = item.toggleComplete()
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { repository.saveItem(updated) }
+                                        val ev = if (updated.status == TaskStatus.COMPLETED) "task.completed" else "task.updated"
+                                        refreshDataAndScheduleReminders(
+                                            dispatchPluginEvent = ev,
+                                            eventPayload = JSONObject().put("id", updated.id).put("title", updated.title),
                                         )
                                     }
-                                    if (selectedModule == NavModule.TODO) {
+                                },
+                                onChangePriority = { item, p ->
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            repository.saveItem(item.copy(priority = p, updatedAtMillis = System.currentTimeMillis()))
+                                        }
+                                        refreshDataAndScheduleReminders()
+                                    }
+                                },
+                                onOpenItem = { item -> openItemInTodo(item) },
+                                modifier = bodyMod,
+                            )
+                            NavModule.POMODORO -> PomodoroScreen(
+                                controller = pomodoroController,
+                                allItems = allItems,
+                                sessions = pomodoroSessions,
+                                onSessionCompleted = { session ->
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { repository.recordPomodoro(session) }
+                                        dataVersion++
+                                        showToast("已完成 ${session.durationMinutes} 分钟专注")
+                                    }
+                                },
+                                modifier = bodyMod,
+                            )
+                            NavModule.HABIT -> HabitScreen(
+                                habits = habits,
+                                logs = habitLogs,
+                                onUpsertHabit = { h ->
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { repository.upsertHabit(h) }
+                                        dataVersion++
+                                    }
+                                },
+                                onDeleteHabit = { hid ->
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { repository.deleteHabit(hid) }
+                                        dataVersion++
+                                    }
+                                },
+                                onToggleDay = { hid, epochDay ->
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { repository.toggleHabitLog(hid, epochDay) }
+                                        dataVersion++
+                                    }
+                                },
+                                modifier = bodyMod,
+                            )
+                            NavModule.COUNTDOWN -> CountdownScreen(
+                                countdowns = countdowns,
+                                onUpsertCountdown = { cd ->
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { repository.upsertCountdown(cd) }
+                                        dataVersion++
+                                    }
+                                },
+                                onDeleteCountdown = { cid ->
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { repository.deleteCountdown(cid) }
+                                        dataVersion++
+                                    }
+                                },
+                                modifier = bodyMod,
+                            )
+                            NavModule.ASSISTANT -> AssistantScreen(
+                                configStore = assistantStore,
+                                repository = repository,
+                                messages = assistantMessages,
+                                onClearMessages = { assistantMessages.clear() },
+                                onDataChanged = { refreshDataAndScheduleReminders() },
+                                modifier = bodyMod,
+                            )
+                            NavModule.SETTINGS -> SettingsScreen(
+                                settings = settings,
+                                i18n = i18n,
+                                activePack = activePack,
+                                themePack = themePack,
+                                darkMode = darkMode,
+                                useDynamicColor = dynamicColor,
+                                plugins = plugins,
+                                folders = folders,
+                                allItems = allItems,
+                                pomodoroSessions = pomodoroSessions,
+                                isCompactPhone = !isWidePad,
+                                onUpdateSettings = { updated ->
+                                    val reminderChanged = updated.enableLocalReminders != settings.enableLocalReminders
+                                    settings = updated
+                                    settingsStore.save(updated)
+                                    if (reminderChanged) {
+                                        refreshDataAndScheduleReminders()
+                                    }
+                                },
+                                onSelectLocale = { locale ->
+                                    i18n.setLocale(locale)
+                                    activePack = i18n.currentPack()
+                                },
+                                onDarkModeChange = { mode ->
+                                    darkMode = mode
+                                    themeStore.darkMode = mode
+                                },
+                                onDynamicColorChange = { on ->
+                                    dynamicColor = on
+                                    themeStore.useDynamicColor = on
+                                },
+                                onRequestImportWithBackupWarning = { kind ->
+                                    activeImportKind = kind
+                                    val mime = if (kind == ImportKind.LANGUAGE_JSON) "application/json" else "application/zip"
+                                    importFileLauncher.launch(arrayOf(mime, "*/*"))
+                                },
+                                onResetTheme = {
+                                    themeStore.resetToDefault()
+                                    themePack = themeStore.loadActiveTheme()
+                                    showToast("已恢复默认主题")
+                                },
+                                onTogglePlugin = { id, enabled ->
+                                    pluginManager.setPluginEnabled(id, enabled)
+                                    plugins = pluginManager.listPlugins()
+                                },
+                                onDisableAllPlugins = {
+                                    pluginManager.disableAllPlugins()
+                                    plugins = pluginManager.listPlugins()
+                                    showToast("已禁用全部扩展插件")
+                                },
+                                onUninstallPlugin = { id ->
+                                    pluginManager.uninstallPlugin(id)
+                                    plugins = pluginManager.listPlugins()
+                                },
+                                onToggleFolderPin = { folder ->
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            repository.upsertFolder(folder.copy(isPinned = !folder.isPinned))
+                                        }
+                                        dataVersion++
+                                    }
+                                },
+                                onExportBackupJson = {
+                                    exportBackupLauncher.launch("todo-backup-${LocalDate.now()}.json")
+                                },
+                                onImportBackupJson = {
+                                    importBackupLauncher.launch(arrayOf("application/json", "*/*"))
+                                },
+                                onExportLanguageTemplate = {
+                                    exportLangLauncher.launch("todo-lang-template.json")
+                                },
+                                onStatusMessage = { msg -> showToast(msg) },
+                                modifier = bodyMod,
+                            )
+                        }
+                    }
+
+                    Scaffold(
+                        containerColor = Color.Transparent,
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                    ) { innerPadding ->
+                        if (isWidePad) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding),
+                            ) {
+                                if (selectedModule == NavModule.TODO) {
+                                    Row(modifier = Modifier.weight(0.25f).fillMaxHeight()) {
+                                        LeftNavigationRail(
+                                            selectedModule = selectedModule,
+                                            hiddenModules = settings.hiddenModules,
+                                            showAvatar = settings.showAvatar,
+                                            avatarLabel = settings.avatarLabel,
+                                            onSelectModule = { setSelectedModule(it) },
+                                            onAvatarClick = { setSelectedModule(NavModule.SETTINGS) },
+                                        )
                                         TodoDirectoryPane(
                                             folders = folders,
+                                            allItems = allItems,
                                             selectedFolderId = selectedFolderId,
                                             dayOfMonth = dayOfMonth,
                                             onSelectFolder = {
                                                 selectedFolderId = it
-                                                scope.launch { drawerState.close() }
+                                                selectedTodoRootId = null
                                             },
                                             onCreateFolder = { name ->
-                                                repository.upsertFolder(
-                                                    TodoFolder(
-                                                        id = UUID.randomUUID().toString(),
-                                                        name = name,
-                                                        kind = FolderKind.CUSTOM,
-                                                        isPinned = false,
-                                                        sortOrder = folders.size,
-                                                    )
-                                                )
-                                                dataVersion++
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        repository.upsertFolder(
+                                                            TodoFolder(
+                                                                id = UUID.randomUUID().toString(),
+                                                                name = name,
+                                                                kind = FolderKind.CUSTOM,
+                                                                isPinned = false,
+                                                                sortOrder = folders.size,
+                                                                colorHex = DefaultParentPalette.nextForCount(folders.size),
+                                                            )
+                                                        )
+                                                    }
+                                                    dataVersion++
+                                                }
+                                            },
+                                            onRenameFolder = { folderId, newName ->
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        repository.renameFolder(folderId, newName)
+                                                    }
+                                                    dataVersion++
+                                                }
+                                            },
+                                            onDeleteFolder = { folderId ->
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) {
+                                                        repository.deleteFolder(folderId)
+                                                    }
+                                                    if (selectedFolderId == folderId) {
+                                                        selectedFolderId = TodoFolder.ID_INBOX
+                                                        selectedTodoRootId = null
+                                                    }
+                                                    dataVersion++
+                                                }
                                             },
                                             modifier = Modifier.weight(1f),
                                         )
                                     }
+                                    Box(modifier = Modifier.weight(0.75f).fillMaxHeight()) {
+                                        moduleBody(Modifier.fillMaxSize())
+                                    }
+                                } else {
+                                    LeftNavigationRail(
+                                        selectedModule = selectedModule,
+                                        hiddenModules = settings.hiddenModules,
+                                        showAvatar = settings.showAvatar,
+                                        avatarLabel = settings.avatarLabel,
+                                        onSelectModule = { setSelectedModule(it) },
+                                        onAvatarClick = { setSelectedModule(NavModule.SETTINGS) },
+                                    )
+                                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                        moduleBody(Modifier.fillMaxSize())
+                                    }
                                 }
                             }
-                        },
-                    ) {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            TopAppBar(
-                                title = { Text(i18n.tr("nav.${selectedModule.key}", activePack)) },
-                                navigationIcon = {
-                                    IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                        Icon(Icons.Default.Menu, contentDescription = "菜单")
+                        } else {
+                            // Phone compact layout: drawer navigation + full-width single-pane workspace
+                            val drawerState = rememberDrawerState(DrawerValue.Closed)
+                            val phoneModules = RailLayoutFilter.visibleModules(settings.hiddenModules, isPhoneCompact = true)
+
+                            ModalNavigationDrawer(
+                                drawerState = drawerState,
+                                modifier = Modifier.padding(innerPadding),
+                                drawerContent = {
+                                    ModalDrawerSheet(modifier = Modifier.width(284.dp)) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Text(
+                                                text = i18n.tr("nav.todo", activePack),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            )
+                                            phoneModules.forEach { mod ->
+                                                NavigationDrawerItem(
+                                                    icon = { NavModuleIcon(module = mod, size = 20.dp) },
+                                                    label = { Text(i18n.tr("nav.${mod.key}", activePack)) },
+                                                    selected = mod == selectedModule,
+                                                    onClick = {
+                                                        setSelectedModule(mod)
+                                                        scope.launch { drawerState.close() }
+                                                    },
+                                                )
+                                            }
+                                            if (selectedModule == NavModule.TODO) {
+                                                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                                                TodoDirectoryPane(
+                                                    folders = folders,
+                                                    allItems = allItems,
+                                                    selectedFolderId = selectedFolderId,
+                                                    dayOfMonth = dayOfMonth,
+                                                    onSelectFolder = {
+                                                        selectedFolderId = it
+                                                        selectedTodoRootId = null
+                                                        scope.launch { drawerState.close() }
+                                                    },
+                                                    onCreateFolder = { name ->
+                                                        scope.launch {
+                                                            withContext(Dispatchers.IO) {
+                                                                repository.upsertFolder(
+                                                                    TodoFolder(
+                                                                        id = UUID.randomUUID().toString(),
+                                                                        name = name,
+                                                                        kind = FolderKind.CUSTOM,
+                                                                        isPinned = false,
+                                                                        sortOrder = folders.size,
+                                                                        colorHex = DefaultParentPalette.nextForCount(folders.size),
+                                                                    )
+                                                                )
+                                                            }
+                                                            dataVersion++
+                                                        }
+                                                    },
+                                                    onRenameFolder = { folderId, newName ->
+                                                        scope.launch {
+                                                            withContext(Dispatchers.IO) {
+                                                                repository.renameFolder(folderId, newName)
+                                                            }
+                                                            dataVersion++
+                                                        }
+                                                    },
+                                                    onDeleteFolder = { folderId ->
+                                                        scope.launch {
+                                                            withContext(Dispatchers.IO) {
+                                                                repository.deleteFolder(folderId)
+                                                            }
+                                                            if (selectedFolderId == folderId) {
+                                                                selectedFolderId = TodoFolder.ID_INBOX
+                                                                selectedTodoRootId = null
+                                                            }
+                                                            dataVersion++
+                                                        }
+                                                    },
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                        }
                                     }
                                 },
-                            )
-                            Box(modifier = Modifier.weight(1f)) {
-                                moduleBody(Modifier.fillMaxSize())
+                            ) {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    TopAppBar(
+                                        colors = TopAppBarDefaults.topAppBarColors(
+                                            containerColor = Color.Transparent,
+                                        ),
+                                        title = { Text(i18n.tr("nav.${selectedModule.key}", activePack)) },
+                                        navigationIcon = {
+                                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                                Icon(Icons.Default.Menu, contentDescription = "菜单")
+                                            }
+                                        },
+                                    )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        moduleBody(Modifier.fillMaxSize())
+                                    }
+                                }
                             }
                         }
                     }
@@ -530,4 +870,28 @@ fun TodoRootApp() {
             }
         }
     }
+}
+
+private data class DbSnapshot(
+    val folders: List<TodoFolder>,
+    val items: List<TodoItem>,
+    val sessions: List<PomodoroSession>,
+    val habits: List<HabitItem>,
+    val habitLogs: List<HabitLog>,
+    val countdowns: List<CountdownItem>,
+)
+
+private fun resolveDocumentDisplayName(context: android.content.Context, uri: Uri): String {
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) {
+                    val name = c.getString(idx)
+                    if (!name.isNullOrBlank()) return name
+                }
+            }
+        }
+    }
+    return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "附件" } ?: "附件"
 }

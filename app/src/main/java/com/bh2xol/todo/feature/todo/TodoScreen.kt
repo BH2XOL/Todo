@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -18,17 +19,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,39 +55,80 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.bh2xol.todo.core.db.SaveItemResult
 import com.bh2xol.todo.core.db.TodoRepository
+import com.bh2xol.todo.core.i18n.tr
 import com.bh2xol.todo.core.model.DefaultParentPalette
 import com.bh2xol.todo.core.model.FolderKind
+import com.bh2xol.todo.core.model.TaskStatus
 import com.bh2xol.todo.core.model.TimeConstraintValidator
 import com.bh2xol.todo.core.model.TimeValidationResult
 import com.bh2xol.todo.core.model.TodoFolder
 import com.bh2xol.todo.core.model.TodoItem
+import com.bh2xol.todo.core.theme.LocalTodoThemePack
+import com.bh2xol.todo.core.ui.AppEmptyState
+import com.bh2xol.todo.core.ui.AppPageHeader
+import com.bh2xol.todo.core.ui.AppSpacing
+import com.bh2xol.todo.core.ui.AppTimeFormatter
 import com.bh2xol.todo.feature.rail.CalendarGridIcon
 import com.bh2xol.todo.feature.rail.InboxBoxIcon
 import com.bh2xol.todo.feature.rail.TodayCalendarIcon
+import java.io.File
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.UUID
 
 /**
- * Todo directory + main card list + resizable rightmost outline/detail pane.
- * On Pad wide layout, [rail + directory] occupy 1/4 width and [main + rightmost] occupy 3/4.
+ * Minimalist Todo directory pane grouping system folders at top and custom lists below,
+ * with active task count badges and inline Rename / Delete actions for custom lists.
  */
 @Composable
 fun TodoDirectoryPane(
     folders: List<TodoFolder>,
+    allItems: List<TodoItem>,
     selectedFolderId: String,
     dayOfMonth: Int,
     onSelectFolder: (String) -> Unit,
     onCreateFolder: (String) -> Unit,
+    onRenameFolder: (String, String) -> Unit,
+    onDeleteFolder: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showCreateFolder by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
+    var renameTarget by remember { mutableStateOf<TodoFolder?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<TodoFolder?>(null) }
+
+    val systemFolders = remember(folders) { folders.filter { it.kind != FolderKind.CUSTOM } }
+    val customFolders = remember(folders) { folders.filter { it.kind == FolderKind.CUSTOM } }
+
+    val activeCounts = remember(folders, allItems) {
+        val todayEnd = LocalDate.now()
+            .atTime(23, 59, 59)
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+        val activeTopLevel = allItems.filter { it.parentId == null && !it.status.isDoneOrAbandoned }
+        folders.associate { folder ->
+            val count = if (folder.id == TodoFolder.ID_TODAY) {
+                activeTopLevel.count {
+                    it.folderId == TodoFolder.ID_TODAY ||
+                        (it.startAtMillis != null && it.startAtMillis <= todayEnd)
+                }
+            } else {
+                activeTopLevel.count { it.folderId == folder.id }
+            }
+            folder.id to count
+        }
+    }
 
     Surface(
         modifier = modifier.fillMaxHeight(),
@@ -84,45 +137,83 @@ fun TodoDirectoryPane(
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(horizontal = 8.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = AppSpacing.md, vertical = AppSpacing.lg),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppSpacing.xs, vertical = AppSpacing.xs),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Todo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                IconButton(onClick = { showCreateFolder = true }, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Default.CreateNewFolder, contentDescription = "新建文件夹", modifier = Modifier.size(18.dp))
+                Text(
+                    text = tr("nav.todo", "待办"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                IconButton(
+                    onClick = { showCreateFolder = true },
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CreateNewFolder,
+                        contentDescription = tr("todo.new_folder", "新建清单"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp),
+                    )
                 }
             }
 
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(folders, key = { it.id }) { folder ->
-                    val active = folder.id == selectedFolderId
-                    val tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent)
-                            .clickable { onSelectFolder(folder.id) }
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        when (folder.kind) {
-                            FolderKind.TODAY -> TodayCalendarIcon(dayOfMonth = dayOfMonth, tint = tint, modifier = Modifier.size(18.dp))
-                            FolderKind.INBOX -> InboxBoxIcon(tint = tint, modifier = Modifier.size(18.dp))
-                            FolderKind.SUBSCRIBED_CALENDAR -> CalendarGridIcon(tint = tint, modifier = Modifier.size(18.dp))
-                            FolderKind.CUSTOM -> Icon(Icons.Default.Folder, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-                        }
+            Spacer(Modifier.height(AppSpacing.sm))
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                contentPadding = PaddingValues(bottom = AppSpacing.lg),
+            ) {
+                items(systemFolders, key = { it.id }) { folder ->
+                    val label = when (folder.kind) {
+                        FolderKind.TODAY -> tr("todo.today", "今天")
+                        FolderKind.INBOX -> tr("todo.inbox", "收集箱")
+                        else -> folder.name
+                    }
+                    DirectoryFolderRow(
+                        folder = folder,
+                        displayName = label,
+                        activeCount = activeCounts[folder.id] ?: 0,
+                        selected = folder.id == selectedFolderId,
+                        dayOfMonth = dayOfMonth,
+                        onSelect = { onSelectFolder(folder.id) },
+                        onRequestRename = null,
+                        onRequestDelete = null,
+                    )
+                }
+
+                if (customFolders.isNotEmpty()) {
+                    item(key = "section_custom_lists") {
+                        Spacer(Modifier.height(AppSpacing.md))
                         Text(
-                            text = folder.name,
-                            fontSize = 13.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            text = tr("todo.lists", "清单"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = AppSpacing.md, vertical = AppSpacing.xs),
+                        )
+                    }
+
+                    items(customFolders, key = { it.id }) { folder ->
+                        DirectoryFolderRow(
+                            folder = folder,
+                            displayName = folder.name,
+                            activeCount = activeCounts[folder.id] ?: 0,
+                            selected = folder.id == selectedFolderId,
+                            dayOfMonth = dayOfMonth,
+                            onSelect = { onSelectFolder(folder.id) },
+                            onRequestRename = {
+                                renameTarget = folder
+                                renameDraft = folder.name
+                            },
+                            onRequestDelete = { deleteTarget = folder },
                         )
                     }
                 }
@@ -132,46 +223,252 @@ fun TodoDirectoryPane(
 
     if (showCreateFolder) {
         AlertDialog(
-            onDismissRequest = { showCreateFolder = false; newFolderName = "" },
-            title = { Text("新建同级文件夹") },
+            onDismissRequest = {
+                showCreateFolder = false
+                newFolderName = ""
+            },
+            title = { Text(tr("todo.new_folder", "新建清单")) },
             text = {
                 OutlinedTextField(
                     value = newFolderName,
                     onValueChange = { newFolderName = it },
-                    placeholder = { Text("输入文件夹名称") },
+                    placeholder = { Text(tr("todo.lists", "清单")) },
                     singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    if (newFolderName.isNotBlank()) onCreateFolder(newFolderName.trim())
-                    showCreateFolder = false
-                    newFolderName = ""
-                }) { Text("确定") }
+                TextButton(
+                    onClick = {
+                        val trimmed = newFolderName.trim()
+                        if (trimmed.isNotEmpty()) onCreateFolder(trimmed)
+                        showCreateFolder = false
+                        newFolderName = ""
+                    },
+                ) {
+                    Text(tr("action.confirm", "确定"))
+                }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateFolder = false; newFolderName = "" }) { Text("取消") }
+                TextButton(
+                    onClick = {
+                        showCreateFolder = false
+                        newFolderName = ""
+                    },
+                ) {
+                    Text(tr("action.cancel", "取消"))
+                }
+            },
+        )
+    }
+
+    renameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = {
+                renameTarget = null
+                renameDraft = ""
+            },
+            title = { Text(tr("todo.rename_folder", "重命名清单")) },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = renameDraft.trim()
+                        if (trimmed.isNotEmpty()) onRenameFolder(target.id, trimmed)
+                        renameTarget = null
+                        renameDraft = ""
+                    },
+                ) {
+                    Text(tr("action.save", "保存"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        renameTarget = null
+                        renameDraft = ""
+                    },
+                ) {
+                    Text(tr("action.cancel", "取消"))
+                }
+            },
+        )
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text(tr("todo.delete_folder", "删除清单")) },
+            text = { Text("确定要删除清单「${target.name}」吗？") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteFolder(target.id)
+                        deleteTarget = null
+                    },
+                ) {
+                    Text(tr("action.delete", "删除"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text(tr("action.cancel", "取消"))
+                }
             },
         )
     }
 }
 
 @Composable
+private fun DirectoryFolderRow(
+    folder: TodoFolder,
+    displayName: String,
+    activeCount: Int,
+    selected: Boolean,
+    dayOfMonth: Int,
+    onSelect: () -> Unit,
+    onRequestRename: (() -> Unit)?,
+    onRequestDelete: (() -> Unit)?,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.11f) else Color.Transparent,
+            )
+            .clickable(onClick = onSelect)
+            .padding(
+                start = AppSpacing.md,
+                end = if (onRequestRename != null) AppSpacing.xs else AppSpacing.md,
+                top = 9.dp,
+                bottom = 9.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        when (folder.kind) {
+            FolderKind.TODAY -> TodayCalendarIcon(dayOfMonth = dayOfMonth, tint = tint, modifier = Modifier.size(18.dp))
+            FolderKind.INBOX -> InboxBoxIcon(tint = tint, modifier = Modifier.size(18.dp))
+            FolderKind.SUBSCRIBED_CALENDAR -> CalendarGridIcon(tint = tint, modifier = Modifier.size(18.dp))
+            FolderKind.CUSTOM -> Icon(
+                imageVector = Icons.Default.Folder,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+
+        Text(
+            text = displayName,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+
+        if (activeCount > 0) {
+            Text(
+                text = activeCount.toString(),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        if (onRequestRename != null && onRequestDelete != null) {
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(tr("action.rename", "重命名")) },
+                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            menuExpanded = false
+                            onRequestRename()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(tr("action.delete", "删除"), color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onRequestDelete()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Main task list + detail/outline pane workspace.
+ * - On compact phones, opening a task displays IdeaOutlinePane full-screen.
+ * - On tablets/pads, displays a resizable split view with a draggable divider.
+ */
+@Composable
 fun TodoWorkspaceContent(
     repository: TodoRepository,
     selectedFolderId: String,
+    selectedRootId: String?,
+    onSelectRootId: (String?) -> Unit,
     folders: List<TodoFolder>,
     allItems: List<TodoItem>,
     defaultDetailFraction: Float,
+    isCompactPhone: Boolean,
+    firstDayOfWeek: DayOfWeek,
+    use24Hour: Boolean,
     onItemsChanged: () -> Unit,
     onStartPomodoro: (TodoItem) -> Unit,
     onShareText: (String) -> Unit,
+    onShareImageFile: (File) -> Unit,
+    onPickAttachment: (TodoItem) -> Unit,
+    onOpenAttachment: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var selectedRootId by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val tokens = LocalTodoThemePack.current.tokens
+    val cardOpacity = tokens.cardOpacity.coerceIn(0.4f, 1f)
+    val cardSpacing = tokens.cardSpacingDp.coerceIn(4, 24).dp
+
     var isDetailFullscreen by remember { mutableStateOf(false) }
-    var detailFraction by remember(defaultDetailFraction) { mutableFloatStateOf(defaultDetailFraction.coerceIn(0.32f, 0.72f)) }
+    var detailFraction by remember(defaultDetailFraction) {
+        mutableFloatStateOf(defaultDetailFraction.coerceIn(0.32f, 0.72f))
+    }
     var quickInput by remember { mutableStateOf("") }
+    var showCompletedSection by remember { mutableStateOf(true) }
     var timeError by remember { mutableStateOf<String?>(null) }
 
     var moveTargetItem by remember { mutableStateOf<TodoItem?>(null) }
@@ -179,20 +476,41 @@ fun TodoWorkspaceContent(
     var quickDateItem by remember { mutableStateOf<TodoItem?>(null) }
     var detailedDateItem by remember { mutableStateOf<TodoItem?>(null) }
 
-    val activeFolder = folders.firstOrNull { it.id == selectedFolderId }
+    val activeFolder = remember(folders, selectedFolderId) {
+        folders.firstOrNull { it.id == selectedFolderId }
+    }
+    val folderTitle = when (activeFolder?.kind) {
+        FolderKind.TODAY -> tr("todo.today", "今天")
+        FolderKind.INBOX -> tr("todo.inbox", "收集箱")
+        else -> activeFolder?.name ?: tr("nav.todo", "待办")
+    }
+
     val topLevel = remember(selectedFolderId, allItems) {
         val list = if (selectedFolderId == TodoFolder.ID_TODAY) {
-            val todayEnd = LocalDate.now().atTime(23, 59, 59).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-            allItems.filter { it.parentId == null && (it.folderId == TodoFolder.ID_TODAY || (it.startAtMillis != null && it.startAtMillis <= todayEnd)) }
+            val todayEnd = LocalDate.now()
+                .atTime(23, 59, 59)
+                .atZone(ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+            allItems.filter {
+                it.parentId == null &&
+                    (it.folderId == TodoFolder.ID_TODAY || (it.startAtMillis != null && it.startAtMillis <= todayEnd))
+            }
         } else {
             allItems.filter { it.folderId == selectedFolderId && it.parentId == null }
         }
         TimeConstraintValidator.sortByPriority(list)
     }
 
-    val activeItems = topLevel.filter { !it.status.isDoneOrAbandoned }
-    val doneItems = topLevel.filter { it.status.isDoneOrAbandoned }
-    val selectedRoot = allItems.firstOrNull { it.id == selectedRootId }
+    val childrenByParent = remember(allItems) {
+        allItems.filter { it.parentId != null }.groupBy { it.parentId!! }
+    }
+
+    val activeItems = remember(topLevel) { topLevel.filter { !it.status.isDoneOrAbandoned } }
+    val doneItems = remember(topLevel) { topLevel.filter { it.status.isDoneOrAbandoned } }
+    val selectedRoot = remember(allItems, selectedRootId) {
+        selectedRootId?.let { id -> allItems.firstOrNull { it.id == id } }
+    }
 
     fun saveWithValidation(item: TodoItem) {
         when (val res = repository.saveItem(item)) {
@@ -203,142 +521,299 @@ fun TodoWorkspaceContent(
             is SaveItemResult.InvalidTime -> {
                 timeError = when (res.reason) {
                     is TimeValidationResult.InvalidOrder -> "开始时间不能晚于结束时间"
-                    is TimeValidationResult.StartsBeforeParent -> "子项开始时间不能早于父任务主时间"
-                    is TimeValidationResult.EndsAfterParent -> "子项结束时间不能超过父任务主时间"
-                    is TimeValidationResult.ParentShrinkConflict -> "父时间缩短后与子项时间冲突"
+                    is TimeValidationResult.StartsBeforeParent -> "子任务开始时间不能早于父任务时间"
+                    is TimeValidationResult.EndsAfterParent -> "子任务结束时间不能晚于父任务时间"
+                    is TimeValidationResult.ParentShrinkConflict -> "缩短时间后与现有子任务时间冲突"
                     TimeValidationResult.Valid -> null
                 }
             }
         }
     }
 
+    fun submitQuickInput() {
+        val title = quickInput.trim()
+        if (title.isEmpty()) return
+        val parentCount = allItems.count { it.parentId == null }
+        val created = TodoItem(
+            id = UUID.randomUUID().toString(),
+            folderId = selectedFolderId,
+            title = title,
+            colorHex = DefaultParentPalette.nextForCount(parentCount),
+        )
+        saveWithValidation(created)
+        quickInput = ""
+    }
+
+    fun handleShare(item: TodoItem, asImage: Boolean) {
+        val outline = TimeConstraintValidator.buildOutline(item.id, allItems)
+        if (asImage) {
+            val file = ShareCardRenderer.renderToCachePng(
+                context = context,
+                item = item,
+                outline = outline,
+                use24Hour = use24Hour,
+            )
+            onShareImageFile(file)
+        } else {
+            val body = buildString {
+                appendLine(item.title)
+                if (item.startAtMillis != null) {
+                    val rangeStr = if (item.endAtMillis != null) {
+                        "${AppTimeFormatter.formatDateTime(item.startAtMillis, use24Hour)} ~ " +
+                            AppTimeFormatter.formatDateTime(item.endAtMillis, use24Hour)
+                    } else {
+                        AppTimeFormatter.formatDateTime(item.startAtMillis, use24Hour)
+                    }
+                    appendLine(rangeStr)
+                }
+                if (item.note.isNotBlank()) {
+                    appendLine()
+                    appendLine(item.note.trim())
+                }
+                if (outline.isNotEmpty()) {
+                    appendLine()
+                    outline.forEach { node ->
+                        val mark = when (node.item.status) {
+                            TaskStatus.COMPLETED -> "[x]"
+                            TaskStatus.ABANDONED -> "[-]"
+                            TaskStatus.ACTIVE -> "[ ]"
+                        }
+                        appendLine("${"  ".repeat(node.depth)}$mark ${node.numberLabel}. ${node.item.title}")
+                    }
+                }
+                if (item.tags.isNotEmpty()) {
+                    appendLine()
+                    appendLine(item.tags.joinToString(" ") { "#$it" })
+                }
+            }.trimEnd()
+            onShareText(body)
+        }
+    }
+
+    val showOnlyDetail = selectedRoot != null && (isCompactPhone || isDetailFullscreen)
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val totalWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val pagePadding = if (isCompactPhone) AppSpacing.pagePadPhone else AppSpacing.pagePadPad
 
         Row(modifier = Modifier.fillMaxSize()) {
-            if (!(selectedRoot != null && isDetailFullscreen)) {
-                // Main list pane
+            if (!showOnlyDetail) {
                 Column(
                     modifier = Modifier
-                        .weight(if (selectedRoot != null) (1f - detailFraction) else 1f)
+                        .weight(if (selectedRoot != null && !isCompactPhone) (1f - detailFraction) else 1f)
                         .fillMaxHeight()
-                        .padding(14.dp),
+                        .padding(horizontal = pagePadding, vertical = AppSpacing.lg),
                 ) {
-                    Text(
-                        text = activeFolder?.name ?: "Todo",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
+                    val subtitleText = if (activeItems.isNotEmpty()) {
+                        "${activeItems.size}"
+                    } else {
+                        null
+                    }
+                    AppPageHeader(
+                        title = folderTitle,
+                        subtitle = subtitleText,
                     )
-                    Spacer(Modifier.height(10.dp))
 
-                    // Quick input for Main Idea / Task
-                    Row(
+                    // Airy quick-add input card
+                    Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = cardOpacity),
                     ) {
-                        OutlinedTextField(
-                            value = quickInput,
-                            onValueChange = { quickInput = it },
-                            placeholder = {
-                                Text(if (selectedFolderId == TodoFolder.ID_INBOX) "记录灵机一动的想法（主想法卡片）..." else "添加待办任务...")
-                            },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                        )
-                        IconButton(
-                            onClick = {
-                                val title = quickInput.trim()
-                                if (title.isNotEmpty()) {
-                                    val parentCount = allItems.count { it.parentId == null }
-                                    val created = TodoItem(
-                                        id = UUID.randomUUID().toString(),
-                                        folderId = selectedFolderId,
-                                        title = title,
-                                        colorHex = DefaultParentPalette.nextForCount(parentCount),
-                                    )
-                                    saveWithValidation(created)
-                                    quickInput = ""
-                                }
-                            },
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = AppSpacing.xs, end = AppSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = "添加")
+                            OutlinedTextField(
+                                value = quickInput,
+                                onValueChange = { quickInput = it },
+                                placeholder = {
+                                    Text(
+                                        text = tr("todo.new_task_placeholder", "记下新任务或想法..."),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                textStyle = MaterialTheme.typography.bodyLarge,
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { submitQuickInput() }),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color.Transparent,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                ),
+                                modifier = Modifier.weight(1f),
+                            )
+                            val canAdd = quickInput.isNotBlank()
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (canAdd) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainer
+                                        },
+                                    )
+                                    .clickable(enabled = canAdd) { submitQuickInput() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = tr("todo.add_subtask", "添加"),
+                                    tint = if (canAdd) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(AppSpacing.lg))
 
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(activeItems, key = { it.id }) { item ->
-                            val childCount = allItems.count { it.parentId == item.id }
-                            SwipeableIdeaCard(
-                                item = item,
-                                childCount = childCount,
-                                selected = item.id == selectedRootId,
-                                dimCompleted = selectedFolderId == TodoFolder.ID_TODAY,
-                                onClick = { selectedRootId = item.id; timeError = null },
-                                onCompleteGreen = { saveWithValidation(item.toggleComplete()) },
-                                onRequestMove = { moveTargetItem = item },
-                                onRequestDelete = { deleteTargetId = item.id },
-                                onRequestDate = { quickDateItem = item },
+                    if (activeItems.isEmpty() && doneItems.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AppEmptyState(
+                                icon = Icons.Default.CheckCircleOutline,
+                                title = tr("todo.empty_title", "这里很安静"),
+                                subtitle = tr("todo.empty_subtitle", "在上方写下第一条任务，或按回车快速记录"),
                             )
                         }
-
-                        if (doneItems.isNotEmpty()) {
-                            item(key = "completed_header") {
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
-                                Text(
-                                    text = "已完成 / 已放弃 (${doneItems.size})",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            items(doneItems, key = { it.id }) { item ->
-                                val childCount = allItems.count { it.parentId == item.id }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(cardSpacing),
+                            contentPadding = PaddingValues(bottom = AppSpacing.xl),
+                        ) {
+                            items(activeItems, key = { it.id }) { item ->
+                                val children = childrenByParent[item.id].orEmpty()
                                 SwipeableIdeaCard(
                                     item = item,
-                                    childCount = childCount,
+                                    childCount = children.size,
+                                    completedChildCount = children.count { it.status.isDoneOrAbandoned },
                                     selected = item.id == selectedRootId,
-                                    dimCompleted = true,
-                                    onClick = { selectedRootId = item.id; timeError = null },
+                                    dimCompleted = selectedFolderId == TodoFolder.ID_TODAY,
+                                    use24Hour = use24Hour,
+                                    onClick = {
+                                        onSelectRootId(item.id)
+                                        timeError = null
+                                    },
                                     onCompleteGreen = { saveWithValidation(item.toggleComplete()) },
                                     onRequestMove = { moveTargetItem = item },
                                     onRequestDelete = { deleteTargetId = item.id },
                                     onRequestDate = { quickDateItem = item },
                                 )
                             }
+
+                            if (doneItems.isNotEmpty()) {
+                                item(key = "completed_header") {
+                                    Spacer(Modifier.height(AppSpacing.xs))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { showCompletedSection = !showCompletedSection }
+                                            .padding(horizontal = AppSpacing.xs, vertical = AppSpacing.sm),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (showCompletedSection) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = "${tr("todo.completed_section", "已完成")} (${doneItems.size})",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+
+                                if (showCompletedSection) {
+                                    items(doneItems, key = { it.id }) { item ->
+                                        val children = childrenByParent[item.id].orEmpty()
+                                        SwipeableIdeaCard(
+                                            item = item,
+                                            childCount = children.size,
+                                            completedChildCount = children.count { it.status.isDoneOrAbandoned },
+                                            selected = item.id == selectedRootId,
+                                            dimCompleted = true,
+                                            use24Hour = use24Hour,
+                                            onClick = {
+                                                onSelectRootId(item.id)
+                                                timeError = null
+                                            },
+                                            onCompleteGreen = { saveWithValidation(item.toggleComplete()) },
+                                            onRequestMove = { moveTargetItem = item },
+                                            onRequestDelete = { deleteTargetId = item.id },
+                                            onRequestDate = { quickDateItem = item },
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // Draggable divider + Rightmost Idea Outline Pane
             if (selectedRoot != null) {
-                if (!isDetailFullscreen) {
+                if (!showOnlyDetail) {
                     Box(
                         modifier = Modifier
-                            .width(8.dp)
+                            .width(10.dp)
                             .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .pointerInput(Unit) {
+                            .pointerInput(totalWidthPx) {
                                 detectHorizontalDragGestures { _, dragAmount ->
                                     detailFraction = (detailFraction - dragAmount / totalWidthPx).coerceIn(0.32f, 0.72f)
                                 }
                             },
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .height(36.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.outlineVariant),
+                        )
+                    }
                 }
 
                 IdeaOutlinePane(
                     rootItem = selectedRoot,
                     allItems = allItems,
                     isFullscreen = isDetailFullscreen,
+                    isCompactPhone = isCompactPhone,
+                    use24Hour = use24Hour,
                     timeErrorBanner = timeError,
                     onToggleFullscreen = { isDetailFullscreen = !isDetailFullscreen },
-                    onClosePane = { selectedRootId = null; isDetailFullscreen = false; timeError = null },
+                    onClosePane = {
+                        onSelectRootId(null)
+                        isDetailFullscreen = false
+                        timeError = null
+                    },
                     onUpdateItem = { updated -> saveWithValidation(updated) },
                     onAddChild = { parentId, title ->
                         val parent = allItems.firstOrNull { it.id == parentId }
@@ -354,43 +829,52 @@ fun TodoWorkspaceContent(
                         saveWithValidation(child)
                     },
                     onDeleteItem = { id -> deleteTargetId = id },
-                    onShare = { item, asImage ->
-                        val outline = TimeConstraintValidator.buildOutline(item.id, allItems)
-                        val body = buildString {
-                            appendLine(item.title)
-                            outline.forEach { appendLine("  ".repeat(it.depth) + "${it.numberLabel}. ${it.item.title}") }
-                            if (asImage) appendLine("\n[已生成排版卡片预览]")
-                        }
-                        onShareText(body)
-                    },
+                    onShare = { item, asImage -> handleShare(item, asImage) },
                     onStartPomodoro = onStartPomodoro,
                     onSaveTemplate = { item ->
-                        val templateCopy = item.copy(
-                            id = UUID.randomUUID().toString(),
-                            title = "[模板] ${item.title}",
-                            isNoteMode = false,
+                        repository.duplicateSubtree(
+                            rootId = item.id,
+                            titleTransform = { "[模板] $it" },
                         )
-                        saveWithValidation(templateCopy)
+                        onItemsChanged()
                     },
                     onDuplicate = { item ->
-                        val dupId = UUID.randomUUID().toString()
-                        saveWithValidation(item.copy(id = dupId, title = "${item.title} (副本)", createdAtMillis = System.currentTimeMillis()))
+                        repository.duplicateSubtree(
+                            rootId = item.id,
+                            titleTransform = { "$it (副本)" },
+                        )
+                        onItemsChanged()
                     },
                     onPickDateFor = { target -> detailedDateItem = target },
-                    modifier = Modifier.weight(if (isDetailFullscreen) 1f else detailFraction),
+                    onPickAttachment = onPickAttachment,
+                    onOpenAttachment = onOpenAttachment,
+                    onRemoveAttachment = { item, path ->
+                        saveWithValidation(
+                            item.copy(
+                                attachments = item.attachments.filterNot { it == path },
+                                updatedAtMillis = System.currentTimeMillis(),
+                            ),
+                        )
+                    },
+                    modifier = Modifier.weight(if (showOnlyDetail) 1f else detailFraction),
                 )
             }
         }
     }
 
-    // Move Dialog
+    // Move task dialog
     moveTargetItem?.let { target ->
         AlertDialog(
             onDismissRequest = { moveTargetItem = null },
-            title = { Text("移动想法 / 任务到") },
+            title = { Text(tr("action.move", "移动")) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
                     folders.forEach { folder ->
+                        val label = when (folder.kind) {
+                            FolderKind.TODAY -> tr("todo.today", "今天")
+                            FolderKind.INBOX -> tr("todo.inbox", "收集箱")
+                            else -> folder.name
+                        }
                         TextButton(
                             onClick = {
                                 repository.moveIdeaToFolder(target.id, folder.id)
@@ -399,40 +883,57 @@ fun TodoWorkspaceContent(
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(folder.name, modifier = Modifier.fillMaxWidth())
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { moveTargetItem = null }) { Text("取消") }
+                TextButton(onClick = { moveTargetItem = null }) {
+                    Text(tr("action.cancel", "取消"))
+                }
             },
         )
     }
 
-    // Delete Confirmation Dialog
+    // Delete confirmation dialog
     deleteTargetId?.let { targetId ->
         AlertDialog(
             onDismissRequest = { deleteTargetId = null },
-            title = { Text("确认删除") },
-            text = { Text("删除后将同时删除其下所有大纲子项，确定继续吗？") },
+            title = { Text(tr("action.delete", "删除")) },
+            text = { Text("删除后将一并移除所有子任务，确定继续吗？") },
             confirmButton = {
-                TextButton(onClick = {
-                    repository.deleteItemCascade(targetId)
-                    if (selectedRootId == targetId) selectedRootId = null
-                    deleteTargetId = null
-                    onItemsChanged()
-                }) { Text("确定", color = MaterialTheme.colorScheme.error) }
+                TextButton(
+                    onClick = {
+                        repository.deleteItemCascade(targetId)
+                        if (selectedRootId == targetId) {
+                            onSelectRootId(null)
+                            isDetailFullscreen = false
+                        }
+                        deleteTargetId = null
+                        onItemsChanged()
+                    },
+                ) {
+                    Text(tr("action.delete", "删除"), color = MaterialTheme.colorScheme.error)
+                }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTargetId = null }) { Text("取消") }
+                TextButton(onClick = { deleteTargetId = null }) {
+                    Text(tr("action.cancel", "取消"))
+                }
             },
         )
     }
 
-    // Quick Date Sheet
+    // Quick Date Dialog
     quickDateItem?.let { item ->
         QuickDateActionDialog(
+            initialReminderMillis = item.reminderAtMillis,
+            initialRepeat = item.repeatRule,
             onDismiss = { quickDateItem = null },
             onApplyQuick = { res ->
                 saveWithValidation(
@@ -443,7 +944,7 @@ fun TodoWorkspaceContent(
                         reminderAtMillis = res.reminderAtMillis,
                         repeatRule = res.repeatRule,
                         updatedAtMillis = System.currentTimeMillis(),
-                    )
+                    ),
                 )
             },
             onOpenDetailedPicker = {
@@ -460,6 +961,8 @@ fun TodoWorkspaceContent(
             initialRangeMode = item.isRangeMode,
             initialReminderMillis = item.reminderAtMillis,
             initialRepeat = item.repeatRule,
+            firstDayOfWeek = firstDayOfWeek,
+            use24Hour = use24Hour,
             onDismiss = { detailedDateItem = null },
             onConfirm = { res ->
                 saveWithValidation(
@@ -470,7 +973,7 @@ fun TodoWorkspaceContent(
                         reminderAtMillis = res.reminderAtMillis,
                         repeatRule = res.repeatRule,
                         updatedAtMillis = System.currentTimeMillis(),
-                    )
+                    ),
                 )
             },
         )

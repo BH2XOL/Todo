@@ -23,11 +23,44 @@ class AssistantToolBridgeTest {
     }
 
     @Test
-    fun `built-in tool schema includes web_search only when enabled`() {
+    fun `built-in tool schema includes all task tools and optional web_search`() {
         val withoutSearch = AssistantEngine.buildBuiltInToolSchemas(includeWebSearch = false)
-        assertEquals(3, withoutSearch.length())
+        assertEquals(5, withoutSearch.length())
+        val namesWithout = List(withoutSearch.length()) { i ->
+            withoutSearch.getJSONObject(i).getJSONObject("function").getString("name")
+        }
+        assertEquals(
+            listOf("list_tasks", "create_task", "update_task", "complete_task", "delete_task"),
+            namesWithout,
+        )
 
         val withSearch = AssistantEngine.buildBuiltInToolSchemas(includeWebSearch = true)
-        assertEquals(4, withSearch.length())
+        assertEquals(6, withSearch.length())
+        val namesWith = List(withSearch.length()) { i ->
+            withSearch.getJSONObject(i).getJSONObject("function").getString("name")
+        }
+        assertTrue("web_search" in namesWith)
+    }
+
+    @Test
+    fun `parseSseOrJson parses plain JSON and SSE event streams`() {
+        val plain = AssistantEngine.parseSseOrJson("""{"jsonrpc":"2.0","id":1,"result":{"ok":true}}""")
+        assertEquals(1, plain.getInt("id"))
+        assertTrue(plain.getJSONObject("result").getBoolean("ok"))
+
+        val sse = """
+            event: message
+            data: {"jsonrpc":"2.0","id":1,"result":{"step":"first"}}
+
+            event: message
+            data: {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"echo"}]}}
+            data: [DONE]
+        """.trimIndent()
+        val parsedSse = AssistantEngine.parseSseOrJson(sse)
+        assertEquals(2, parsedSse.getInt("id"))
+        assertEquals(
+            "echo",
+            parsedSse.getJSONObject("result").getJSONArray("tools").getJSONObject(0).getString("name"),
+        )
     }
 }

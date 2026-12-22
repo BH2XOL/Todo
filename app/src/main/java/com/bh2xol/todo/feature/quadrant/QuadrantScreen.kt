@@ -1,5 +1,6 @@
 package com.bh2xol.todo.feature.quadrant
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,13 +17,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,11 +40,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.bh2xol.todo.core.i18n.tr
 import com.bh2xol.todo.core.model.Priority
 import com.bh2xol.todo.core.model.TimeConstraintValidator
 import com.bh2xol.todo.core.model.TodoItem
+import com.bh2xol.todo.core.theme.LocalIsDarkTheme
 import com.bh2xol.todo.core.theme.LocalTodoThemePack
+import com.bh2xol.todo.core.ui.AppPageHeader
+import com.bh2xol.todo.core.ui.AppSoftBadge
+import com.bh2xol.todo.core.ui.AppSpacing
 import com.bh2xol.todo.feature.rail.PriorityFlagIcon
 
 /**
@@ -56,47 +65,180 @@ fun QuadrantScreen(
     modifier: Modifier = Modifier,
 ) {
     val themePack = LocalTodoThemePack.current
-    val palette = themePack.light
+    val isDark = LocalIsDarkTheme.current
+    val palette = if (isDark) themePack.dark else themePack.light
+
     val active = remember(allItems) {
-        TimeConstraintValidator.sortByPriority(allItems.filter { !it.status.isDoneOrAbandoned && it.parentId == null })
+        TimeConstraintValidator.sortByPriority(
+            allItems.filter { !it.status.isDoneOrAbandoned && it.parentId == null },
+        )
     }
 
-    val q1 = active.filter { it.priority == Priority.HIGH }
-    val q2 = active.filter { it.priority == Priority.MEDIUM }
-    val q3 = active.filter { it.priority == Priority.LOW }
-    val q4 = active.filter { it.priority == Priority.NONE }
+    val q1 = remember(active) { active.filter { it.priority == Priority.HIGH } }
+    val q2 = remember(active) { active.filter { it.priority == Priority.MEDIUM } }
+    val q3 = remember(active) { active.filter { it.priority == Priority.LOW } }
+    val q4 = remember(active) { active.filter { it.priority == Priority.NONE } }
+
+    val q1Title = tr("quadrant.q1", "重要且紧急")
+    val q2Title = tr("quadrant.q2", "重要不紧急")
+    val q3Title = tr("quadrant.q3", "紧急不重要")
+    val q4Title = tr("quadrant.q4", "不紧急不重要")
+    val emptyText = tr("quadrant.empty", "暂无待办")
+
+    val pagePad = if (isCompactPhone) AppSpacing.pagePadPhone else AppSpacing.pagePadPad
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(pagePad),
     ) {
-        Text("四象限", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        AppPageHeader(title = tr("quadrant.title", "四象限"))
 
         if (isCompactPhone) {
-            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
+            ) {
                 item {
-                    QuadrantBox("I · 重要且紧急", Priority.HIGH, Color(palette.quadrantHigh), q1, onToggleComplete, onChangePriority, onOpenItem, Modifier.height(220.dp))
+                    QuadrantBox(
+                        title = q1Title,
+                        priority = Priority.HIGH,
+                        accent = Color(palette.quadrantHigh),
+                        isDark = isDark,
+                        emptyText = emptyText,
+                        items = q1,
+                        onToggleComplete = onToggleComplete,
+                        onChangePriority = onChangePriority,
+                        onOpenItem = onOpenItem,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp),
+                    )
                 }
                 item {
-                    QuadrantBox("II · 重要不紧急", Priority.MEDIUM, Color(palette.quadrantMedium), q2, onToggleComplete, onChangePriority, onOpenItem, Modifier.height(220.dp))
+                    QuadrantBox(
+                        title = q2Title,
+                        priority = Priority.MEDIUM,
+                        accent = Color(palette.quadrantMedium),
+                        isDark = isDark,
+                        emptyText = emptyText,
+                        items = q2,
+                        onToggleComplete = onToggleComplete,
+                        onChangePriority = onChangePriority,
+                        onOpenItem = onOpenItem,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp),
+                    )
                 }
                 item {
-                    QuadrantBox("III · 不重要但紧急", Priority.LOW, Color(palette.quadrantLow), q3, onToggleComplete, onChangePriority, onOpenItem, Modifier.height(220.dp))
+                    QuadrantBox(
+                        title = q3Title,
+                        priority = Priority.LOW,
+                        accent = Color(palette.quadrantLow),
+                        isDark = isDark,
+                        emptyText = emptyText,
+                        items = q3,
+                        onToggleComplete = onToggleComplete,
+                        onChangePriority = onChangePriority,
+                        onOpenItem = onOpenItem,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp),
+                    )
                 }
                 item {
-                    QuadrantBox("IV · 不重要不紧急", Priority.NONE, Color(palette.quadrantNone), q4, onToggleComplete, onChangePriority, onOpenItem, Modifier.height(220.dp))
+                    QuadrantBox(
+                        title = q4Title,
+                        priority = Priority.NONE,
+                        accent = Color(palette.quadrantNone),
+                        isDark = isDark,
+                        emptyText = emptyText,
+                        items = q4,
+                        onToggleComplete = onToggleComplete,
+                        onChangePriority = onChangePriority,
+                        onOpenItem = onOpenItem,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp),
+                    )
                 }
             }
         } else {
-            Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                QuadrantBox("I · 重要且紧急", Priority.HIGH, Color(palette.quadrantHigh), q1, onToggleComplete, onChangePriority, onOpenItem, Modifier.weight(1f).fillMaxHeight())
-                QuadrantBox("II · 重要不紧急", Priority.MEDIUM, Color(palette.quadrantMedium), q2, onToggleComplete, onChangePriority, onOpenItem, Modifier.weight(1f).fillMaxHeight())
-            }
-            Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                QuadrantBox("III · 不重要但紧急", Priority.LOW, Color(palette.quadrantLow), q3, onToggleComplete, onChangePriority, onOpenItem, Modifier.weight(1f).fillMaxHeight())
-                QuadrantBox("IV · 不重要不紧急", Priority.NONE, Color(palette.quadrantNone), q4, onToggleComplete, onChangePriority, onOpenItem, Modifier.weight(1f).fillMaxHeight())
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
+                ) {
+                    QuadrantBox(
+                        title = q1Title,
+                        priority = Priority.HIGH,
+                        accent = Color(palette.quadrantHigh),
+                        isDark = isDark,
+                        emptyText = emptyText,
+                        items = q1,
+                        onToggleComplete = onToggleComplete,
+                        onChangePriority = onChangePriority,
+                        onOpenItem = onOpenItem,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                    QuadrantBox(
+                        title = q2Title,
+                        priority = Priority.MEDIUM,
+                        accent = Color(palette.quadrantMedium),
+                        isDark = isDark,
+                        emptyText = emptyText,
+                        items = q2,
+                        onToggleComplete = onToggleComplete,
+                        onChangePriority = onChangePriority,
+                        onOpenItem = onOpenItem,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
+                ) {
+                    QuadrantBox(
+                        title = q3Title,
+                        priority = Priority.LOW,
+                        accent = Color(palette.quadrantLow),
+                        isDark = isDark,
+                        emptyText = emptyText,
+                        items = q3,
+                        onToggleComplete = onToggleComplete,
+                        onChangePriority = onChangePriority,
+                        onOpenItem = onOpenItem,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                    QuadrantBox(
+                        title = q4Title,
+                        priority = Priority.NONE,
+                        accent = Color(palette.quadrantNone),
+                        isDark = isDark,
+                        emptyText = emptyText,
+                        items = q4,
+                        onToggleComplete = onToggleComplete,
+                        onChangePriority = onChangePriority,
+                        onOpenItem = onOpenItem,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                }
             }
         }
     }
@@ -107,38 +249,77 @@ private fun QuadrantBox(
     title: String,
     priority: Priority,
     accent: Color,
+    isDark: Boolean,
+    emptyText: String,
     items: List<TodoItem>,
     onToggleComplete: (TodoItem) -> Unit,
     onChangePriority: (TodoItem, Priority) -> Unit,
     onOpenItem: (TodoItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val tintAlpha = if (isDark) 0.16f else 0.10f
+    val borderAlpha = if (isDark) 0.22f else 0.14f
+
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, accent.copy(alpha = borderAlpha)),
     ) {
-        Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(AppSpacing.md),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                PriorityFlagIcon(priority = priority, size = 18.dp, noneColor = accent)
-                Text(title, fontWeight = FontWeight.SemiBold, color = accent, fontSize = 14.sp)
-                Spacer(Modifier.weight(1f))
-                Text("${items.size}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(accent.copy(alpha = tintAlpha))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    PriorityFlagIcon(priority = priority, size = 15.dp, noneColor = accent)
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                AppSoftBadge(
+                    text = "${items.size}",
+                    containerColor = accent.copy(alpha = tintAlpha),
+                    contentColor = accent,
+                )
             }
-            Spacer(Modifier.height(8.dp))
+
+            Spacer(Modifier.height(AppSpacing.sm))
+
             if (items.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("暂无任务", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = emptyText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                    )
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(items, key = { it.id }) { item ->
                         QuadrantItemRow(
                             item = item,
+                            accent = accent,
                             onToggleComplete = { onToggleComplete(item) },
                             onChangePriority = { p -> onChangePriority(item, p) },
                             onOpenItem = { onOpenItem(item) },
@@ -153,46 +334,87 @@ private fun QuadrantBox(
 @Composable
 private fun QuadrantItemRow(
     item: TodoItem,
+    accent: Color,
     onToggleComplete: () -> Unit,
     onChangePriority: (Priority) -> Unit,
     onOpenItem: () -> Unit,
 ) {
     var showMoveMenu by remember { mutableStateOf(false) }
 
+    val q1Label = tr("quadrant.q1", "重要且紧急")
+    val q2Label = tr("quadrant.q2", "重要不紧急")
+    val q3Label = tr("quadrant.q3", "紧急不重要")
+    val q4Label = tr("quadrant.q4", "不紧急不重要")
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f))
             .clickable(onClick = onOpenItem)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = item.status.isDoneOrAbandoned, onCheckedChange = { onToggleComplete() })
+        Checkbox(
+            checked = item.status.isDoneOrAbandoned,
+            onCheckedChange = { onToggleComplete() },
+            colors = CheckboxDefaults.colors(
+                uncheckedColor = accent.copy(alpha = 0.65f),
+                checkedColor = accent,
+            ),
+            modifier = Modifier.size(36.dp),
+        )
         Text(
             text = item.title,
-            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 4.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            fontSize = 13.sp,
         )
         Box {
-            TextButton(onClick = { showMoveMenu = true }) {
-                Text("移象限", fontSize = 11.sp)
+            IconButton(
+                onClick = { showMoveMenu = true },
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.SwapVert,
+                    contentDescription = tr("action.move", "移动"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    modifier = Modifier.size(18.dp),
+                )
             }
-            DropdownMenu(expanded = showMoveMenu, onDismissRequest = { showMoveMenu = false }) {
+            DropdownMenu(
+                expanded = showMoveMenu,
+                onDismissRequest = { showMoveMenu = false },
+            ) {
                 listOf(
-                    Priority.HIGH to "I · 高（红）",
-                    Priority.MEDIUM to "II · 中（黄）",
-                    Priority.LOW to "III · 低（绿）",
-                    Priority.NONE to "IV · 无优先级",
+                    Priority.HIGH to q1Label,
+                    Priority.MEDIUM to q2Label,
+                    Priority.LOW to q3Label,
+                    Priority.NONE to q4Label,
                 ).forEach { (p, label) ->
+                    val isCurrent = p == item.priority
                     DropdownMenuItem(
                         leadingIcon = { PriorityFlagIcon(priority = p, size = 16.dp) },
-                        text = { Text(label) },
+                        text = {
+                            Text(
+                                text = label,
+                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isCurrent) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                        },
                         onClick = {
                             showMoveMenu = false
-                            onChangePriority(p)
+                            if (!isCurrent) {
+                                onChangePriority(p)
+                            }
                         },
                     )
                 }

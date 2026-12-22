@@ -1,6 +1,12 @@
 package com.bh2xol.todo.feature.todo
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -9,26 +15,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,27 +47,30 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.bh2xol.todo.core.i18n.tr
 import com.bh2xol.todo.core.model.TaskStatus
 import com.bh2xol.todo.core.model.TodoItem
+import com.bh2xol.todo.core.theme.LocalTodoThemePack
+import com.bh2xol.todo.core.ui.AppSoftBadge
+import com.bh2xol.todo.core.ui.AppSpacing
+import com.bh2xol.todo.core.ui.AppTimeFormatter
 import com.bh2xol.todo.feature.rail.MoveFolderArrowIcon
 import com.bh2xol.todo.feature.rail.PriorityFlagIcon
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 /**
- * Idea / Task Card implementing Scheme A gestures:
- * - Swipe Left: reveals 3 action buttons (Move with folder-arrow icon, Delete, Set Date)
- * - Swipe Right: green complete action
+ * Fresh, airy swipeable task card inspired by Things 3 & TickTick:
+ * - Swipe Right: complete task with smooth spring snap-back
+ * - Swipe Left: reveal Move, Date, Delete actions
  */
 @Composable
 fun SwipeableIdeaCard(
     item: TodoItem,
     childCount: Int,
+    completedChildCount: Int = 0,
     selected: Boolean,
     dimCompleted: Boolean,
+    use24Hour: Boolean = true,
     onClick: () -> Unit,
     onCompleteGreen: () -> Unit,
     onRequestMove: () -> Unit,
@@ -74,74 +81,138 @@ fun SwipeableIdeaCard(
     val density = LocalDensity.current
     val maxLeftRevealPx = with(density) { 156.dp.toPx() }
     val rightCompleteTriggerPx = with(density) { 88.dp.toPx() }
-    var offsetX by remember(item.id) { mutableFloatStateOf(0f) }
 
-    val cardAlpha = if (dimCompleted && item.status.isDoneOrAbandoned) 0.5f else 1f
-    val borderColor = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
+    var offsetX by remember(item.id) { mutableFloatStateOf(0f) }
+    var isDragging by remember(item.id) { mutableStateOf(false) }
+    val animatedOffsetX by animateFloatAsState(
+        targetValue = offsetX,
+        animationSpec = if (isDragging) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMedium,
+            )
+        },
+        label = "swipeCardOffset",
+    )
+
+    val cardOpacity = LocalTodoThemePack.current.tokens.cardOpacity.coerceIn(0.4f, 1f)
+    val cardAlpha = if (dimCompleted && item.status.isDoneOrAbandoned) 0.55f else 1f
+    val completeGreen = Color(0xFF16A34A)
+    val completeLabel = tr("action.complete", "完成")
+    val pinLabel = tr("action.pin", "置顶")
+    val abandonedLabel = tr("todo.abandoned", "已放弃")
+    val setDateLabel = tr("action.set_date", "日期")
+    val deleteLabel = tr("action.delete", "删除")
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.medium),
     ) {
-        // Right-swipe green completion background
-        if (offsetX > 0f) {
+        // Right-swipe completion background
+        if (animatedOffsetX > 0.5f) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .background(Color(0xFF1E8E3E))
-                    .padding(horizontal = 20.dp),
+                    .background(completeGreen)
+                    .padding(horizontal = AppSpacing.lg),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Check, contentDescription = "完成", tint = Color.White)
-                    Text("绿色完成", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = completeLabel,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = completeLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White,
+                        fontWeight = FontWeight.Medium,
+                    )
                 }
             }
         }
 
-        // Left-swipe 3 buttons: Move (folder+arrow), Delete, Set Date
-        if (offsetX < 0f) {
+        // Left-swipe action tray: Move, Date, Delete
+        if (animatedOffsetX < -0.5f) {
             Row(
                 modifier = Modifier
                     .matchParentSize()
                     .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .padding(end = 8.dp),
+                    .padding(end = AppSpacing.sm),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = {
-                    offsetX = 0f
-                    onRequestMove()
-                }) {
-                    MoveFolderArrowIcon(tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                IconButton(
+                    onClick = {
+                        offsetX = 0f
+                        onRequestMove()
+                    },
+                ) {
+                    MoveFolderArrowIcon(
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
-                IconButton(onClick = {
-                    offsetX = 0f
-                    onRequestDate()
-                }) {
-                    Icon(Icons.Default.DateRange, contentDescription = "设置日期", tint = MaterialTheme.colorScheme.tertiary)
+                IconButton(
+                    onClick = {
+                        offsetX = 0f
+                        onRequestDate()
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DateRange,
+                        contentDescription = setDateLabel,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
-                IconButton(onClick = {
-                    offsetX = 0f
-                    onRequestDelete()
-                }) {
-                    Icon(Icons.Default.Delete, contentDescription = "删除", tint = MaterialTheme.colorScheme.error)
+                IconButton(
+                    onClick = {
+                        offsetX = 0f
+                        onRequestDelete()
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = deleteLabel,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
         }
 
-        Card(
+        val containerColor = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = cardOpacity)
+        }
+
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(offsetX.roundToInt(), 0) }
+                .offset { IntOffset(animatedOffsetX.roundToInt(), 0) }
                 .alpha(cardAlpha)
                 .pointerInput(item.id) {
                     detectHorizontalDragGestures(
+                        onDragStart = { isDragging = true },
                         onHorizontalDrag = { _, dragAmount ->
-                            offsetX = (offsetX + dragAmount).coerceIn(-maxLeftRevealPx, rightCompleteTriggerPx * 1.2f)
+                            offsetX = (offsetX + dragAmount).coerceIn(-maxLeftRevealPx, rightCompleteTriggerPx * 1.25f)
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                            offsetX = 0f
                         },
                         onDragEnd = {
+                            isDragging = false
                             when {
                                 offsetX >= rightCompleteTriggerPx -> {
                                     offsetX = 0f
@@ -158,54 +229,83 @@ fun SwipeableIdeaCard(
                 .clickable {
                     if (offsetX != 0f) offsetX = 0f else onClick()
                 },
-            colors = CardDefaults.cardColors(
-                containerColor = if (selected) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                },
-            ),
-            border = if (selected) androidx.compose.foundation.BorderStroke(1.5.dp, borderColor) else null,
+            shape = MaterialTheme.shapes.medium,
+            color = containerColor,
+            border = if (selected) BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)) else null,
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = AppSpacing.lg, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Checkbox(
+                CircularTaskCheck(
                     checked = item.status.isDoneOrAbandoned,
-                    onCheckedChange = { onCompleteGreen() },
+                    accentColor = Color(item.colorHex),
+                    completedColor = completeGreen,
+                    onClick = onCompleteGreen,
                 )
-                Spacer(Modifier.width(6.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(item.colorHex)),
-                        )
+
+                Spacer(Modifier.width(AppSpacing.md))
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                    ) {
                         Text(
                             text = item.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = if (item.status.isDoneOrAbandoned) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            textDecoration = if (item.status.isDoneOrAbandoned) TextDecoration.LineThrough else null,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            fontWeight = FontWeight.Medium,
-                            textDecoration = if (item.status.isDoneOrAbandoned) TextDecoration.LineThrough else null,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         if (item.isPinned) {
-                            BadgePill("顶置", MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), MaterialTheme.colorScheme.primary)
+                            AppSoftBadge(
+                                text = pinLabel,
+                                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                contentColor = MaterialTheme.colorScheme.primary,
+                            )
                         }
                         if (item.status == TaskStatus.ABANDONED) {
-                            BadgePill("已放弃", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
+                            AppSoftBadge(
+                                text = abandonedLabel,
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            )
                         }
                     }
-                    val meta = buildMetaLine(item, childCount)
+
+                    val meta = remember(item.startAtMillis, item.endAtMillis, childCount, completedChildCount, item.tags, use24Hour) {
+                        buildMetaLine(
+                            item = item,
+                            childCount = childCount,
+                            completedChildCount = completedChildCount,
+                            use24Hour = use24Hour,
+                        )
+                    }
                     if (meta.isNotBlank()) {
-                        Spacer(Modifier.height(3.dp))
-                        Text(meta, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
+
+                Spacer(Modifier.width(AppSpacing.sm))
                 PriorityFlagIcon(priority = item.priority, size = 18.dp)
             }
         }
@@ -213,26 +313,56 @@ fun SwipeableIdeaCard(
 }
 
 @Composable
-private fun BadgePill(text: String, bg: Color, fg: Color) {
+private fun CircularTaskCheck(
+    checked: Boolean,
+    accentColor: Color,
+    completedColor: Color,
+    onClick: () -> Unit,
+) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(bg)
-            .padding(horizontal = 6.dp, vertical = 1.dp),
+            .size(22.dp)
+            .clip(CircleShape)
+            .background(if (checked) completedColor else Color.Transparent)
+            .border(
+                width = 1.75.dp,
+                color = if (checked) completedColor else accentColor.copy(alpha = 0.72f),
+                shape = CircleShape,
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(text, fontSize = 10.sp, color = fg, fontWeight = FontWeight.Medium)
+        if (checked) {
+            Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(14.dp),
+            )
+        }
     }
 }
 
-private fun buildMetaLine(item: TodoItem, childCount: Int): String {
-    val fmt = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.systemDefault())
+private fun buildMetaLine(
+    item: TodoItem,
+    childCount: Int,
+    completedChildCount: Int,
+    use24Hour: Boolean,
+): String {
     val parts = mutableListOf<String>()
     if (item.startAtMillis != null && item.endAtMillis != null) {
-        parts.add("${fmt.format(Instant.ofEpochMilli(item.startAtMillis))} ~ ${fmt.format(Instant.ofEpochMilli(item.endAtMillis))}")
+        parts.add(
+            "${AppTimeFormatter.formatDateTime(item.startAtMillis, use24Hour)} ~ " +
+                AppTimeFormatter.formatDateTime(item.endAtMillis, use24Hour),
+        )
     } else if (item.startAtMillis != null) {
-        parts.add(fmt.format(Instant.ofEpochMilli(item.startAtMillis)))
+        parts.add(AppTimeFormatter.formatDateTime(item.startAtMillis, use24Hour))
     }
-    if (childCount > 0) parts.add("子项 $childCount")
-    if (item.tags.isNotEmpty()) parts.add(item.tags.joinToString(" ") { "#$it" })
+    if (childCount > 0) {
+        parts.add("$completedChildCount/$childCount")
+    }
+    if (item.tags.isNotEmpty()) {
+        parts.add(item.tags.joinToString(" ") { "#$it" })
+    }
     return parts.joinToString(" · ")
 }

@@ -24,7 +24,7 @@ data class AssistantConfig(
     val apiBaseUrl: String = "https://api.openai.com/v1",
     val apiKey: String = "",
     val modelName: String = "gpt-4o-mini",
-    val systemPrompt: String = "你是一个高效极简的个人效率助手。你可以调用内置工具直接查看和创建用户的 Todo 任务、大纲子项、优先级和日期排期，也可以调用已配置的远程 MCP 工具与联网搜索协助构建计划。",
+    val systemPrompt: String = "你是用户的个人效率助手，擅长整理待办、拆解计划和安排日程。可直接调用内置工具查看、创建、更新、完成或删除任务，也可按需使用远程 MCP 工具与联网搜索。回答简洁明了。",
     val enableWebSearch: Boolean = false,
     val searchApiUrl: String = "https://api.duckduckgo.com/?format=json&no_html=1&q=",
     val skills: List<AssistantSkill> = emptyList(),

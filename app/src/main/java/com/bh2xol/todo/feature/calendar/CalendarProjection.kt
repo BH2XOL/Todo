@@ -1,5 +1,6 @@
 package com.bh2xol.todo.feature.calendar
 
+import com.bh2xol.todo.core.model.TaskStatus
 import com.bh2xol.todo.core.model.TodoItem
 import java.time.DayOfWeek
 import java.time.Instant
@@ -30,6 +31,8 @@ data class WeekChildBlock(
     val endMinuteOfDay: Int,
     val continuesFromPrevDay: Boolean,
     val continuesToNextDay: Boolean,
+    val columnIndex: Int = 0,
+    val columnCount: Int = 1,
 )
 
 /**
@@ -44,7 +47,9 @@ object CalendarProjection {
     fun busyDatesForYear(year: Int, allItems: List<TodoItem>, zone: ZoneId = ZoneId.systemDefault()): Set<LocalDate> {
         val yearStart = LocalDate.of(year, 1, 1)
         val yearEnd = LocalDate.of(year, 12, 31)
-        val parents = allItems.filter { it.parentId == null && it.startAtMillis != null }
+        val parents = allItems.filter {
+            it.status != TaskStatus.ABANDONED && it.parentId == null && it.startAtMillis != null
+        }
         val busy = HashSet<LocalDate>()
 
         parents.forEach { parent ->
@@ -71,7 +76,7 @@ object CalendarProjection {
         val monthStart = month.atDay(1)
         val monthEnd = month.atEndOfMonth()
         return allItems
-            .filter { it.parentId == null && it.startAtMillis != null }
+            .filter { it.status != TaskStatus.ABANDONED && it.parentId == null && it.startAtMillis != null }
             .mapNotNull { parent ->
                 val s = Instant.ofEpochMilli(parent.startAtMillis!!).atZone(zone).toLocalDate()
                 val e = (parent.endAtMillis ?: parent.startAtMillis).let {
@@ -97,17 +102,18 @@ object CalendarProjection {
     ): List<WeekChildBlock> {
         val weekEnd = weekStart.plusDays(6)
         val byId = allItems.associateBy { it.id }
+        val activeItems = allItems.filter { it.status != TaskStatus.ABANDONED }
 
-        // Only child tasks (plus standalone scheduled tasks if they have no children)
-        val hasChildrenIds = allItems.mapNotNull { it.parentId }.toSet()
-        val displayItems = allItems.filter { item ->
+        // Only child tasks (plus standalone scheduled tasks if they have no active children)
+        val hasChildrenIds = activeItems.mapNotNull { it.parentId }.toSet()
+        val displayItems = activeItems.filter { item ->
             item.startAtMillis != null && (item.parentId != null || item.id !in hasChildrenIds)
         }
 
-        val blocks = mutableListOf<WeekChildBlock>()
+        val rawBlocks = mutableListOf<WeekChildBlock>()
         displayItems.forEach { child ->
             val rootColor = resolveRootColor(child, byId)
-            val rootParentId = resolveRootParentId(child)
+            val rootParentId = resolveRootParentId(child, byId)
             val sZdt = Instant.ofEpochMilli(child.startAtMillis!!).atZone(zone)
             val eZdt = Instant.ofEpochMilli(child.endAtMillis ?: child.startAtMillis).atZone(zone)
             val sDate = sZdt.toLocalDate()
@@ -122,7 +128,7 @@ object CalendarProjection {
                 val endMinRaw = if (cur == eDate) eZdt.toLocalTime().toMinuteOfDay() else 24 * 60
                 val endMin = maxOf(startMin + 30, endMinRaw).coerceAtMost(24 * 60)
 
-                blocks.add(
+                rawBlocks.add(
                     WeekChildBlock(
                         childItem = child,
                         parentId = rootParentId,
@@ -137,7 +143,7 @@ object CalendarProjection {
                 cur = cur.plusDays(1)
             }
         }
-        return blocks
+        return assignColumnsPerDay(rawBlocks)
     }
 
     fun startOfWeek(date: LocalDate, firstDayOfWeek: DayOfWeek = DayOfWeek.MONDAY): LocalDate {
@@ -148,7 +154,59 @@ object CalendarProjection {
         return cur
     }
 
-    private fun resolveRootParentId(item: TodoItem): String = item.parentId ?: item.id
+    private fun assignColumnsPerDay(blocks: List<WeekChildBlock>): List<WeekChildBlock> {
+        if (blocks.isEmpty()) return emptyList()
+        val result = mutableListOf<WeekChildBlock>()
+        blocks.groupBy { it.date }.toSortedMap().values.forEach { dayBlocks ->
+            val sorted = dayBlocks.sortedWith(
+                compareBy<WeekChildBlock> { it.startMinuteOfDay }
+                    .thenByDescending { it.endMinuteOfDay }
+                    .thenBy { it.childItem.id }
+            )
+            var idx = 0
+            while (idx < sorted.size) {
+                val cluster = mutableListOf<WeekChildBlock>()
+                var clusterEnd = sorted[idx].endMinuteOfDay
+                cluster.add(sorted[idx])
+                idx++
+                while (idx < sorted.size && sorted[idx].startMinuteOfDay < clusterEnd) {
+                    val next = sorted[idx]
+                    cluster.add(next)
+                    if (next.endMinuteOfDay > clusterEnd) {
+                        clusterEnd = next.endMinuteOfDay
+                    }
+                    idx++
+                }
+
+                val colEnds = mutableListOf<Int>()
+                val assigned = mutableListOf<Pair<WeekChildBlock, Int>>()
+                cluster.forEach { b ->
+                    var col = colEnds.indexOfFirst { it <= b.startMinuteOfDay }
+                    if (col == -1) {
+                        col = colEnds.size
+                        colEnds.add(b.endMinuteOfDay)
+                    } else {
+                        colEnds[col] = b.endMinuteOfDay
+                    }
+                    assigned.add(b to col)
+                }
+                val totalCols = colEnds.size.coerceAtLeast(1)
+                assigned.forEach { (b, col) ->
+                    result.add(b.copy(columnIndex = col, columnCount = totalCols))
+                }
+            }
+        }
+        return result
+    }
+
+    private fun resolveRootParentId(item: TodoItem, byId: Map<String, TodoItem>): String {
+        var cursor = item
+        val visited = HashSet<String>()
+        while (cursor.parentId != null && visited.add(cursor.id)) {
+            cursor = byId[cursor.parentId] ?: return cursor.parentId!!
+        }
+        return cursor.id
+    }
 
     private fun resolveRootColor(item: TodoItem, byId: Map<String, TodoItem>): Long {
         var cursor = item

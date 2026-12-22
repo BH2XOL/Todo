@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.bh2xol.todo.core.model.NavModule
 import com.bh2xol.todo.core.model.Priority
+import com.bh2xol.todo.core.theme.LocalIsDarkTheme
+import com.bh2xol.todo.core.theme.LocalTodoThemePack
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -340,13 +342,15 @@ fun PriorityFlagIcon(
     priority: Priority,
     modifier: Modifier = Modifier,
     size: Dp = 20.dp,
-    noneColor: Color = Color(0xFF9AA0A6),
+    noneColor: Color? = null,
 ) {
+    val pack = LocalTodoThemePack.current
+    val palette = if (LocalIsDarkTheme.current) pack.dark else pack.light
     val flagColor = when (priority) {
-        Priority.HIGH -> Color(0xFFD93025)
-        Priority.MEDIUM -> Color(0xFFF9AB00)
-        Priority.LOW -> Color(0xFF1E8E3E)
-        Priority.NONE -> noneColor
+        Priority.HIGH -> Color(palette.quadrantHigh)
+        Priority.MEDIUM -> Color(palette.quadrantMedium)
+        Priority.LOW -> Color(palette.quadrantLow)
+        Priority.NONE -> noneColor ?: Color(palette.quadrantNone)
     }
     Canvas(modifier = modifier.size(size)) {
         val s = scale24()
