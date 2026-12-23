@@ -2,6 +2,8 @@ package com.bh2xol.todo.feature.settings
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -9,8 +11,11 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -84,7 +89,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -120,7 +127,11 @@ import com.bh2xol.todo.core.ui.AppSectionCard
 import com.bh2xol.todo.core.ui.AppSettingRow
 import com.bh2xol.todo.core.ui.AppSoftBadge
 import com.bh2xol.todo.core.ui.AppSpacing
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import java.time.ZoneId
 import kotlin.math.roundToInt
 
@@ -659,6 +670,7 @@ private fun SettingsDetailPane(
                     AvatarSection(
                         settings = settings,
                         onUpdateSettings = onUpdateSettings,
+                        onStatusMessage = onStatusMessage,
                     )
                 }
                 item {
@@ -1378,13 +1390,84 @@ private fun BackupSection(
 private fun AvatarSection(
     settings: AppSettings,
     onUpdateSettings: (AppSettings) -> Unit,
+    onStatusMessage: (String) -> Unit,
 ) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var avatarDraft by remember(settings.avatarLabel) { mutableStateOf(settings.avatarLabel) }
+
+    val avatarBitmap = remember(settings.avatarImagePath) {
+        if (settings.avatarImagePath.isBlank()) {
+            null
+        } else {
+            runCatching {
+                val file = File(settings.avatarImagePath)
+                if (file.exists()) BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() else null
+            }.getOrNull()
+        }
+    }
+
+    val pickAvatarLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val rawBytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: error("无法读取图片")
+                    val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, boundsOpts)
+                    val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight).coerceAtLeast(1)
+                    var sample = 1
+                    while (maxDim / sample > 1024) sample *= 2
+
+                    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+                        ?: error("图片格式不支持")
+
+                    val side = minOf(decoded.width, decoded.height)
+                    val startX = (decoded.width - side) / 2
+                    val startY = (decoded.height - side) / 2
+                    val square = Bitmap.createBitmap(decoded, startX, startY, side, side)
+                    val finalSize = minOf(side, 256)
+                    val scaled = if (side != finalSize) {
+                        Bitmap.createScaledBitmap(square, finalSize, finalSize, true)
+                    } else {
+                        square
+                    }
+
+                    val outFile = File(ctx.filesDir, "avatar_${System.currentTimeMillis()}.png")
+                    FileOutputStream(outFile).use { os ->
+                        scaled.compress(Bitmap.CompressFormat.PNG, 92, os)
+                    }
+                    if (scaled !== square) scaled.recycle()
+                    if (square !== decoded) square.recycle()
+                    decoded.recycle()
+
+                    // Clean up previous internal avatar file
+                    if (settings.avatarImagePath.isNotBlank()) {
+                        val old = File(settings.avatarImagePath)
+                        if (old.exists() && old.parentFile == ctx.filesDir) {
+                            runCatching { old.delete() }
+                        }
+                    }
+                    outFile.absolutePath
+                }
+            }
+            result.onSuccess { savedPath ->
+                onUpdateSettings(settings.copy(avatarImagePath = savedPath))
+                onStatusMessage("头像图片已更新")
+            }.onFailure { err ->
+                onStatusMessage("头像设置失败：${err.message}")
+            }
+        }
+    }
 
     AppSectionCard(title = "头像显示") {
         AppSettingRow(
             title = "显示侧边栏头像",
-            subtitle = "在左侧导航顶部显示个人缩写徽章",
+            subtitle = "在左侧导航顶部显示个人头像或缩写徽章",
             trailing = {
                 Switch(
                     checked = settings.showAvatar,
@@ -1392,6 +1475,78 @@ private fun AvatarSection(
                 )
             },
             showDivider = true,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
+        ) {
+            val initials = settings.avatarLabel.take(2).uppercase().ifBlank { "BH" }
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+                    .clickable { pickAvatarLauncher.launch("image/*") },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (avatarBitmap != null) {
+                    Image(
+                        bitmap = avatarBitmap,
+                        contentDescription = "头像预览",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text(
+                        text = initials,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilledTonalButton(onClick = { pickAvatarLauncher.launch("image/*") }) {
+                        Text(if (avatarBitmap != null) "更换图片" else "选择图片")
+                    }
+                    if (settings.avatarImagePath.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                val oldPath = settings.avatarImagePath
+                                onUpdateSettings(settings.copy(avatarImagePath = ""))
+                                scope.launch(Dispatchers.IO) {
+                                    val old = File(oldPath)
+                                    if (old.exists() && old.parentFile == ctx.filesDir) {
+                                        runCatching { old.delete() }
+                                    }
+                                }
+                                onStatusMessage("已移除头像图片")
+                            },
+                        ) {
+                            Text("移除")
+                        }
+                    }
+                }
+                Text(
+                    text = "支持从相册选择图片，自动居中裁剪为圆形",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = AppSpacing.lg),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
         )
         Column(
             modifier = Modifier
@@ -1404,7 +1559,7 @@ private fun AvatarSection(
                     avatarDraft = it
                     onUpdateSettings(settings.copy(avatarLabel = it))
                 },
-                label = { Text("头像文字 / 昵称缩写") },
+                label = { Text("头像文字 / 昵称缩写（未设置图片时显示）") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )

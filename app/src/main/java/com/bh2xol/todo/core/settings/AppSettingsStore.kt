@@ -34,6 +34,7 @@ enum class TimeZoneRolloverPreference {
 
 data class AppSettings(
     val avatarLabel: String = "BH",
+    val avatarImagePath: String = "",
     val showAvatar: Boolean = true,
     val authBaseUrl: String = "",
     val syncBaseUrl: String = "",
@@ -61,6 +62,7 @@ class AppSettingsStore(context: Context) {
 
         return AppSettings(
             avatarLabel = prefs.getString("avatar_label", "BH") ?: "BH",
+            avatarImagePath = prefs.getString("avatar_image_path", "") ?: "",
             showAvatar = prefs.getBoolean("show_avatar", true),
             authBaseUrl = prefs.getString("auth_base_url", "") ?: "",
             syncBaseUrl = prefs.getString("sync_base_url", "") ?: "",
@@ -87,6 +89,7 @@ class AppSettingsStore(context: Context) {
     fun save(s: AppSettings) {
         prefs.edit()
             .putString("avatar_label", s.avatarLabel.ifBlank { "BH" })
+            .putString("avatar_image_path", s.avatarImagePath)
             .putBoolean("show_avatar", s.showAvatar)
             .putString("auth_base_url", s.authBaseUrl.trim().trimEnd('/'))
             .putString("sync_base_url", s.syncBaseUrl.trim().trimEnd('/'))

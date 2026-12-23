@@ -306,4 +306,234 @@ class CalendarProjectionTest {
         assertEquals(10 * 60, day20.childEntries[0].startMinuteOfDay)
         assertEquals(10 * 60, day20.childEntries[0].endMinuteOfDay)
     }
+
+    @Test
+    fun `weekSchedule splits cross-day tasks into continuous top strip and single-day tasks into 24h grid`() {
+        val parent = TodoItem(
+            id = "p1",
+            folderId = TodoFolder.ID_INBOX,
+            title = "年度版本发布",
+            colorHex = 0xFF0B57D0,
+            startAtMillis = millis(2026, 9, 7, 9, 0),
+            endAtMillis = millis(2026, 9, 11, 18, 0),
+        )
+        val crossWeekChild = TodoItem(
+            id = "c_cross",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "p1",
+            title = "灰度测试",
+            colorHex = 0xFF999999,
+            startAtMillis = millis(2026, 9, 5, 10, 0),
+            endAtMillis = millis(2026, 9, 15, 18, 0),
+        )
+        val singleDayChild = TodoItem(
+            id = "c_single",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "p1",
+            title = "上线评审会",
+            startAtMillis = millis(2026, 9, 9, 14, 0),
+            endAtMillis = millis(2026, 9, 9, 15, 30),
+        )
+        val standalone = TodoItem(
+            id = "s_solo",
+            folderId = TodoFolder.ID_INBOX,
+            title = "独立单日事项",
+            colorHex = 0xFF1E8E3E,
+            startAtMillis = millis(2026, 9, 9, 14, 30),
+            endAtMillis = millis(2026, 9, 9, 16, 0),
+        )
+
+        val weekStart = LocalDate.of(2026, 9, 7)
+        val schedule = CalendarProjection.buildWeekSchedule(
+            weekStart = weekStart,
+            allItems = listOf(parent, crossWeekChild, singleDayChild, standalone),
+            zone = zone,
+        )
+
+        // Cross-day child is ONLY in top strip as a single continuous bar clipped to [Sep 7, Sep 13]
+        assertEquals(1, schedule.stripEntries.size)
+        val strip = schedule.stripEntries[0]
+        assertEquals("c_cross", strip.item.id)
+        assertEquals("p1", strip.parentId)
+        assertEquals("年度版本发布", strip.parentTitle)
+        assertEquals(0xFF0B57D0, strip.rootColorHex)
+        assertEquals(LocalDate.of(2026, 9, 7), strip.startDate)
+        assertEquals(LocalDate.of(2026, 9, 13), strip.endDate)
+        assertTrue(strip.continuesFromPrevWeek)
+        assertTrue(strip.continuesToNextWeek)
+        assertTrue(strip.isCrossDay)
+        assertFalse(strip.isUntimed)
+
+        // Single-day timed tasks are ONLY in bottom 24h grid, side-by-side when overlapping
+        assertEquals(2, schedule.timedBlocks.size)
+        assertTrue(schedule.timedBlocks.none { it.childItem.id == "c_cross" })
+        val singleBlock = schedule.timedBlocks.first { it.childItem.id == "c_single" }
+        val soloBlock = schedule.timedBlocks.first { it.childItem.id == "s_solo" }
+        assertEquals("年度版本发布", singleBlock.parentTitle)
+        assertEquals(0xFF0B57D0, singleBlock.colorHex)
+        assertNull(soloBlock.parentTitle)
+        assertEquals(2, singleBlock.columnCount)
+        assertEquals(2, soloBlock.columnCount)
+    }
+
+    @Test
+    fun `weekSchedule aligns untimed subtasks to parent range and omits when parent is untimed`() {
+        val timedParent = TodoItem(
+            id = "p_timed",
+            folderId = TodoFolder.ID_INBOX,
+            title = "有时间父任务",
+            colorHex = 0xFF6750A4,
+            startAtMillis = millis(2026, 9, 8, 9, 0),
+            endAtMillis = millis(2026, 9, 10, 18, 0),
+        )
+        val untimedChildOfTimed = TodoItem(
+            id = "c_align",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "p_timed",
+            title = "补充文档",
+        )
+        val untimedParent = TodoItem(
+            id = "p_untimed",
+            folderId = TodoFolder.ID_INBOX,
+            title = "无时间父任务",
+        )
+        val untimedChildOfUntimed = TodoItem(
+            id = "c_omit",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "p_untimed",
+            title = "应被省略",
+        )
+
+        val schedule = CalendarProjection.buildWeekSchedule(
+            weekStart = LocalDate.of(2026, 9, 7),
+            allItems = listOf(timedParent, untimedChildOfTimed, untimedParent, untimedChildOfUntimed),
+            zone = zone,
+        )
+
+        assertEquals(listOf("c_align"), schedule.stripEntries.map { it.item.id })
+        val aligned = schedule.stripEntries[0]
+        assertTrue(aligned.isUntimed)
+        assertFalse(aligned.isCrossDay)
+        assertEquals("p_timed", aligned.parentId)
+        assertEquals("有时间父任务", aligned.parentTitle)
+        assertEquals(0xFF6750A4, aligned.rootColorHex)
+        assertEquals(LocalDate.of(2026, 9, 8), aligned.startDate)
+        assertEquals(LocalDate.of(2026, 9, 10), aligned.endDate)
+        assertTrue(schedule.timedBlocks.isEmpty())
+    }
+
+    @Test
+    fun `weekTaskSwimlanes stacks overlapping subtasks inside same parent row and reuses lanes for adjacent bars`() {
+        val parent = TodoItem(
+            id = "p1",
+            folderId = TodoFolder.ID_INBOX,
+            title = "主线项目",
+            colorHex = 0xFF006A6A,
+            startAtMillis = millis(2026, 10, 12, 9, 0),
+            endAtMillis = millis(2026, 10, 16, 18, 0),
+        )
+        val barA = TodoItem(
+            id = "a",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "p1",
+            title = "设计",
+            startAtMillis = millis(2026, 10, 12, 9, 0),
+            endAtMillis = millis(2026, 10, 14, 18, 0),
+        )
+        val grandChildB = TodoItem(
+            id = "b",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "a",
+            title = "评审",
+            startAtMillis = millis(2026, 10, 13, 10, 0),
+            endAtMillis = millis(2026, 10, 15, 18, 0),
+        )
+        val barC = TodoItem(
+            id = "c",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "p1",
+            title = "提测",
+            startAtMillis = millis(2026, 10, 15, 9, 0),
+            endAtMillis = millis(2026, 10, 16, 18, 0),
+        )
+        val standalone = TodoItem(
+            id = "p_solo",
+            folderId = TodoFolder.ID_INBOX,
+            title = "独立周任务",
+            colorHex = 0xFF7D5700,
+            startAtMillis = millis(2026, 10, 14, 9, 0),
+            endAtMillis = millis(2026, 10, 14, 12, 0),
+        )
+        val abandonedChild = TodoItem(
+            id = "c_abandoned",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "p1",
+            title = "放弃项",
+            status = TaskStatus.ABANDONED,
+            startAtMillis = millis(2026, 10, 12, 9, 0),
+            endAtMillis = millis(2026, 10, 16, 18, 0),
+        )
+
+        val lanes = CalendarProjection.buildWeekTaskSwimlanes(
+            weekStart = LocalDate.of(2026, 10, 12),
+            allItems = listOf(parent, barA, grandChildB, barC, standalone, abandonedChild),
+            zone = zone,
+        )
+
+        assertEquals(listOf("p1", "p_solo"), lanes.map { it.parentId })
+        val p1Lane = lanes[0]
+        assertEquals(2, p1Lane.laneCount)
+        val byId = p1Lane.bars.associateBy { it.childItem.id }
+        assertEquals(setOf("a", "b", "c"), byId.keys)
+        // Grandchild resolves to root parent
+        assertEquals("p1", byId.getValue("b").parentId)
+        assertEquals("主线项目", byId.getValue("b").parentTitle)
+        assertEquals(0xFF006A6A, byId.getValue("b").rootColorHex)
+        // A (12..14) lane 0, B (13..15) overlaps -> lane 1, C (15..16) adjacent to A -> reuses lane 0
+        assertEquals(0, byId.getValue("a").laneIndex)
+        assertEquals(1, byId.getValue("b").laneIndex)
+        assertEquals(0, byId.getValue("c").laneIndex)
+
+        // Standalone root task still produces a 1-lane swimlane row
+        val soloLane = lanes[1]
+        assertEquals(1, soloLane.laneCount)
+        assertTrue(soloLane.bars.isEmpty())
+        assertEquals(LocalDate.of(2026, 10, 14), soloLane.parentStartDate)
+    }
+
+    @Test
+    fun `childBlocksForWeek populates parentTitle for subtasks and null for standalone or orphan tasks`() {
+        val root = TodoItem(
+            id = "p1",
+            folderId = TodoFolder.ID_INBOX,
+            title = "父任务",
+            colorHex = 0xFF0B57D0,
+            startAtMillis = millis(2026, 11, 2, 9, 0),
+            endAtMillis = millis(2026, 11, 2, 18, 0),
+        )
+        val child = TodoItem(
+            id = "c1",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "p1",
+            title = "子任务",
+            startAtMillis = millis(2026, 11, 2, 10, 0),
+            endAtMillis = millis(2026, 11, 2, 11, 0),
+        )
+        val orphan = TodoItem(
+            id = "c_orphan",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "missing",
+            title = "孤儿",
+            startAtMillis = millis(2026, 11, 2, 12, 0),
+            endAtMillis = millis(2026, 11, 2, 13, 0),
+        )
+        val blocks = CalendarProjection.childBlocksForWeek(
+            weekStart = LocalDate.of(2026, 11, 2),
+            allItems = listOf(root, child, orphan),
+            zone = zone,
+        ).associateBy { it.childItem.id }
+
+        assertEquals("父任务", blocks.getValue("c1").parentTitle)
+        assertNull(blocks.getValue("c_orphan").parentTitle)
+    }
 }

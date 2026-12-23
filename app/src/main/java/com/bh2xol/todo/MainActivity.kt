@@ -512,8 +512,17 @@ fun TodoRootApp() {
                             }
                             NavModule.CALENDAR -> CalendarScreen(
                                 allItems = allItems,
+                                folders = folders,
+                                repository = repository,
                                 firstDayOfWeek = firstDayOfWeek,
+                                use24Hour = use24Hour,
                                 isCompactPhone = !isWidePad,
+                                onItemsChanged = {
+                                    refreshDataAndScheduleReminders(
+                                        dispatchPluginEvent = "task.updated",
+                                        eventPayload = JSONObject().put("source", "calendar"),
+                                    )
+                                },
                                 onOpenItem = { item -> openItemInTodo(item) },
                                 modifier = bodyMod,
                             )
@@ -719,6 +728,7 @@ fun TodoRootApp() {
                                             hiddenModules = settings.hiddenModules,
                                             showAvatar = settings.showAvatar,
                                             avatarLabel = settings.avatarLabel,
+                                            avatarImagePath = settings.avatarImagePath,
                                             onSelectModule = { setSelectedModule(it) },
                                             onAvatarClick = { setSelectedModule(NavModule.SETTINGS) },
                                         )
@@ -780,6 +790,7 @@ fun TodoRootApp() {
                                         hiddenModules = settings.hiddenModules,
                                         showAvatar = settings.showAvatar,
                                         avatarLabel = settings.avatarLabel,
+                                        avatarImagePath = settings.avatarImagePath,
                                         onSelectModule = { setSelectedModule(it) },
                                         onAvatarClick = { setSelectedModule(NavModule.SETTINGS) },
                                     )
