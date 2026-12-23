@@ -77,4 +77,22 @@ class SystemHolidayProviderTest {
             ),
         )
     }
+
+    @Test
+    fun `parses holiday-cn annual JSON into rest and makeup workday badges`() {
+        val sampleJson = """
+            {
+              "year": 2027,
+              "days": [
+                { "name": "元旦", "date": "2027-01-01", "isOffDay": true },
+                { "name": "春节", "date": "2027-01-31", "isOffDay": false },
+                { "name": "春节", "date": "2027-02-06", "isOffDay": true }
+              ]
+            }
+        """.trimIndent()
+        val parsed = HolidayEventClassifier.parseHolidayCnJson(sampleJson)
+        assertEquals(HolidayBadge.REST, parsed[LocalDate.of(2027, 1, 1)])
+        assertEquals(HolidayBadge.WORK, parsed[LocalDate.of(2027, 1, 31)])
+        assertEquals(HolidayBadge.REST, parsed[LocalDate.of(2027, 2, 6)])
+    }
 }

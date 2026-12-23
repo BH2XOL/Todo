@@ -101,7 +101,6 @@ import com.bh2xol.todo.feature.assistant.AssistantScreen
 import com.bh2xol.todo.feature.assistant.ChatMessage
 import com.bh2xol.todo.feature.calendar.CalendarScreen
 import com.bh2xol.todo.feature.calendar.HolidayBadge
-import com.bh2xol.todo.feature.calendar.SystemHolidayLoadResult
 import com.bh2xol.todo.feature.calendar.SystemHolidayProvider
 import com.bh2xol.todo.feature.countdown.CountdownScreen
 import com.bh2xol.todo.feature.habit.HabitScreen
@@ -186,23 +185,29 @@ fun TodoRootApp() {
     var hasCalendarPermission by remember {
         mutableStateOf(SystemHolidayProvider.hasCalendarPermission(appCtx))
     }
-    var holidayBadges by remember { mutableStateOf<Map<LocalDate, HolidayBadge>>(emptyMap()) }
     var holidayYearRange by remember {
         val y = LocalDate.now().year
         mutableStateOf((y - 1)..(y + 1))
+    }
+    var holidayBadges by remember {
+        mutableStateOf(
+            SystemHolidayProvider.loadCachedPublicHolidays(
+                context = appCtx,
+                startYear = holidayYearRange.first,
+                endYear = holidayYearRange.last,
+            )
+        )
     }
 
     fun showToast(msg: String) {
         scope.launch { snackbarHostState.showSnackbar(msg) }
     }
 
-    fun refreshSystemHolidays(targetYear: Int? = null, showFeedback: Boolean = false) {
-        val perm = SystemHolidayProvider.hasCalendarPermission(appCtx)
-        hasCalendarPermission = perm
-        if (!perm) {
-            holidayBadges = emptyMap()
-            return
-        }
+    fun refreshSystemHolidays(
+        targetYear: Int? = null,
+        forceNetworkRefresh: Boolean = false,
+        showFeedback: Boolean = false,
+    ) {
         val expanded = if (targetYear != null) {
             minOf(holidayYearRange.first, targetYear - 1)..maxOf(holidayYearRange.last, targetYear + 1)
         } else {
@@ -211,35 +216,32 @@ fun TodoRootApp() {
         holidayYearRange = expanded
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                SystemHolidayProvider.loadHolidayBadges(
+                SystemHolidayProvider.loadCombinedHolidays(
                     context = appCtx,
                     startYear = expanded.first,
                     endYear = expanded.last,
+                    forceNetworkRefresh = forceNetworkRefresh,
                 )
             }
-            when (res) {
-                SystemHolidayLoadResult.PermissionDenied -> {
-                    hasCalendarPermission = false
-                    holidayBadges = emptyMap()
-                }
-                is SystemHolidayLoadResult.Loaded -> {
-                    holidayBadges = res.badges
-                    if (showFeedback) {
-                        showToast(
-                            if (res.badges.isNotEmpty()) {
-                                "已从系统日历读取 ${res.badges.size} 条休/班标记"
-                            } else {
-                                "系统日历中暂未发现法定节假日事件"
-                            }
-                        )
+            hasCalendarPermission = res.hasCalendarPermission
+            holidayBadges = res.badges
+            if (showFeedback) {
+                showToast(
+                    when {
+                        res.badges.isNotEmpty() && res.fromSystemCalendarCount > 0 ->
+                            "已同步系统日历与法定节假日（共 ${res.badges.size} 天休/班）"
+                        res.badges.isNotEmpty() ->
+                            "已抓取法定节假日与调休（共 ${res.badges.size} 天休/班）"
+                        else ->
+                            "暂未获取到法定节假日数据，请检查网络连接或系统日历"
                     }
-                }
+                )
             }
         }
     }
 
     LaunchedEffect(settings.showHolidayBadges, hasCalendarPermission) {
-        if (settings.showHolidayBadges && hasCalendarPermission) {
+        if (settings.showHolidayBadges) {
             refreshSystemHolidays()
         }
     }
@@ -607,7 +609,7 @@ fun TodoRootApp() {
                                     val updated = settings.copy(showHolidayBadges = enabled)
                                     settings = updated
                                     settingsStore.save(updated)
-                                    if (enabled && hasCalendarPermission) {
+                                    if (enabled) {
                                         refreshSystemHolidays()
                                     }
                                 },
@@ -615,10 +617,10 @@ fun TodoRootApp() {
                                     calendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
                                 },
                                 onSyncSystemHolidays = {
-                                    refreshSystemHolidays(showFeedback = true)
+                                    refreshSystemHolidays(forceNetworkRefresh = true, showFeedback = true)
                                 },
                                 onEnsureHolidayYear = { year ->
-                                    if (settings.showHolidayBadges && hasCalendarPermission && year !in holidayYearRange) {
+                                    if (settings.showHolidayBadges && year !in holidayYearRange) {
                                         refreshSystemHolidays(targetYear = year)
                                     }
                                 },
@@ -810,7 +812,7 @@ fun TodoRootApp() {
                                     calendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
                                 },
                                 onSyncSystemHolidays = {
-                                    refreshSystemHolidays(showFeedback = true)
+                                    refreshSystemHolidays(forceNetworkRefresh = true, showFeedback = true)
                                 },
                                 modifier = bodyMod,
                             )

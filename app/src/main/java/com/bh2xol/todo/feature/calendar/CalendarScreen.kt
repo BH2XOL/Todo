@@ -348,7 +348,7 @@ fun CalendarScreen(
                 onQuickAddClick = { showQuickAdd = true },
             )
 
-            if (showHolidayBadges && !hasCalendarPermission && !dismissedHolidayBanner) {
+            if (showHolidayBadges && !hasCalendarPermission && holidayBadges.isEmpty() && !dismissedHolidayBanner) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -774,16 +774,20 @@ private fun CalendarDisplayOptionsButton(
             DropdownMenuItem(
                 text = {
                     Text(
-                        text = if (!hasCalendarPermission) {
-                            tr("calendar.opt_auth_holiday", "授权读取系统日历节假日")
+                        text = if (holidayBadgeCount > 0 || hasCalendarPermission) {
+                            tr("calendar.opt_sync_holiday", "刷新法定节假日（已加载 $holidayBadgeCount 天）")
                         } else {
-                            tr("calendar.opt_sync_holiday", "刷新系统节假日（已加载 $holidayBadgeCount 天）")
+                            tr("calendar.opt_auth_holiday", "同步系统日历 / 抓取法定节假日")
                         },
                     )
                 },
                 onClick = {
                     expanded = false
-                    if (hasCalendarPermission) onSyncSystemHolidays() else onRequestCalendarPermission()
+                    if (holidayBadgeCount > 0 || hasCalendarPermission) {
+                        onSyncSystemHolidays()
+                    } else {
+                        onRequestCalendarPermission()
+                    }
                 },
             )
         }

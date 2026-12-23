@@ -1362,19 +1362,19 @@ private fun CalendarDisplayPreferencesSection(
             showDivider = true,
         )
         AppSettingRow(
-            title = tr("settings.system_holiday_source", "系统日历节假日数据源"),
+            title = tr("settings.system_holiday_source", "法定节假日数据源"),
             subtitle = when {
-                !hasCalendarPermission -> tr(
-                    "settings.system_holiday_need_perm",
-                    "未授予日历读取权限，点击授权并抓取系统节假日",
-                )
                 holidayBadgeCount > 0 -> tr(
                     "settings.system_holiday_loaded",
-                    "已授权 · 已从系统日历读取 $holidayBadgeCount 条休/班标记（点击重新抓取）",
+                    "已动态加载 $holidayBadgeCount 天休/班标记（系统日历 + 公开调休库，点击重新抓取）",
+                )
+                !hasCalendarPermission -> tr(
+                    "settings.system_holiday_need_perm",
+                    "点击授权读取系统日历，或联网抓取公开法定节假日",
                 )
                 else -> tr(
                     "settings.system_holiday_empty",
-                    "已授权 · 暂未检测到休/班事件（可在系统日历开启节假日订阅后点击重抓）",
+                    "已授权 · 暂未检测到休/班标记，点击重新抓取",
                 )
             },
             trailing = {
@@ -1386,7 +1386,7 @@ private fun CalendarDisplayPreferencesSection(
                 )
             },
             onClick = {
-                if (hasCalendarPermission) onSyncSystemHolidays() else onRequestCalendarPermission()
+                if (hasCalendarPermission || holidayBadgeCount > 0) onSyncSystemHolidays() else onRequestCalendarPermission()
             },
         )
     }
