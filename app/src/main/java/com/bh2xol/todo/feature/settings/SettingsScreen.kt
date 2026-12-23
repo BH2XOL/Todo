@@ -36,8 +36,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -88,6 +90,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -132,6 +135,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.roundToInt
 
@@ -1100,28 +1104,199 @@ private fun DateTimePreferencesSection(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = zoneIdDraft,
-                        onValueChange = { input ->
-                            zoneIdDraft = input
-                            val trimmed = input.trim()
-                            if (trimmed.isNotEmpty() && runCatching { ZoneId.of(trimmed) }.isSuccess) {
-                                onUpdateSettings(settings.copy(customZoneId = trimmed))
-                            }
+                    SearchableTimeZonePicker(
+                        selectedZoneId = settings.customZoneId,
+                        onSelectZoneId = { chosen ->
+                            zoneIdDraft = chosen
+                            onUpdateSettings(settings.copy(customZoneId = chosen))
                         },
-                        label = { Text("时区") },
-                        placeholder = { Text(ZoneId.systemDefault().id) },
-                        supportingText = {
-                            if (zoneIdValid) {
-                                Text("例如 上海 (Asia/Shanghai)")
-                            } else {
-                                Text("时区格式有误，请重新输入")
-                            }
-                        },
-                        isError = !zoneIdValid,
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
                     )
+                }
+            }
+        }
+    }
+}
+
+private data class TimeZoneOption(
+    val id: String,
+    val offsetLabel: String,
+    val offsetSeconds: Int,
+    val alias: String,
+)
+
+private val COMMON_TIMEZONE_ALIASES: Map<String, String> = mapOf(
+    "Asia/Shanghai" to "上海 北京 中国",
+    "Asia/Hong_Kong" to "香港",
+    "Asia/Taipei" to "台北 台湾",
+    "Asia/Tokyo" to "东京 日本",
+    "Asia/Seoul" to "首尔 韩国",
+    "Asia/Singapore" to "新加坡",
+    "Asia/Bangkok" to "曼谷 泰国",
+    "Asia/Kolkata" to "新德里 印度",
+    "Asia/Dubai" to "迪拜",
+    "Europe/London" to "伦敦 英国",
+    "Europe/Paris" to "巴黎 法国",
+    "Europe/Berlin" to "柏林 德国",
+    "Europe/Moscow" to "莫斯科 俄罗斯",
+    "America/New_York" to "纽约 美东",
+    "America/Chicago" to "芝加哥 美中",
+    "America/Denver" to "丹佛 山地",
+    "America/Los_Angeles" to "洛杉矶 美西",
+    "America/Toronto" to "多伦多 加拿大",
+    "America/Vancouver" to "温哥华 加拿大",
+    "America/Sao_Paulo" to "圣保罗 巴西",
+    "Australia/Sydney" to "悉尼 澳大利亚",
+    "Pacific/Auckland" to "奥克兰 新西兰",
+    "UTC" to "协调世界时 格林尼治 GMT",
+)
+
+@Composable
+private fun SearchableTimeZonePicker(
+    selectedZoneId: String,
+    onSelectZoneId: (String) -> Unit,
+) {
+    var query by remember(selectedZoneId) { mutableStateOf(selectedZoneId) }
+    var expanded by remember { mutableStateOf(false) }
+
+    val allZones = remember {
+        val now = Instant.now()
+        ZoneId.getAvailableZoneIds()
+            .asSequence()
+            .filter { id -> id == "UTC" || (id.contains('/') && !id.startsWith("Etc/GMT")) }
+            .mapNotNull { id ->
+                runCatching {
+                    val zone = ZoneId.of(id)
+                    val offset = zone.rules.getOffset(now)
+                    val offsetLabel = if (offset.totalSeconds == 0) "UTC+0" else "UTC${offset.id}"
+                    TimeZoneOption(
+                        id = id,
+                        offsetLabel = offsetLabel,
+                        offsetSeconds = offset.totalSeconds,
+                        alias = COMMON_TIMEZONE_ALIASES[id].orEmpty(),
+                    )
+                }.getOrNull()
+            }
+            .sortedWith(
+                compareByDescending<TimeZoneOption> { it.alias.isNotEmpty() }
+                    .thenBy { it.offsetSeconds }
+                    .thenBy { it.id },
+            )
+            .toList()
+    }
+
+    val filtered = remember(query, allZones, expanded) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty() || q == selectedZoneId.lowercase()) {
+            allZones.take(30)
+        } else {
+            allZones.filter { opt ->
+                opt.id.lowercase().contains(q) ||
+                    opt.offsetLabel.lowercase().contains(q) ||
+                    opt.alias.lowercase().contains(q)
+            }.take(40)
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { input ->
+                query = input
+                expanded = true
+                val trimmed = input.trim()
+                if (trimmed.isNotEmpty() && runCatching { ZoneId.of(trimmed) }.isSuccess) {
+                    onSelectZoneId(trimmed)
+                }
+            },
+            label = { Text("时区（点选或输入城市/偏移搜索）") },
+            placeholder = { Text(ZoneId.systemDefault().id) },
+            singleLine = true,
+            trailingIcon = {
+                IconButton(onClick = { expanded = !expanded }) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = if (expanded) "收起时区列表" else "展开时区列表",
+                    )
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { state ->
+                    if (state.isFocused) expanded = true
+                },
+        )
+
+        AnimatedVisibility(visible = expanded) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+            ) {
+                if (filtered.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(AppSpacing.md),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "未找到匹配的时区，试试输入 上海 / Tokyo / +08",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 4.dp),
+                    ) {
+                        filtered.forEach { opt ->
+                            val isSelected = opt.id == selectedZoneId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                    )
+                                    .clickable {
+                                        query = opt.id
+                                        expanded = false
+                                        onSelectZoneId(opt.id)
+                                    }
+                                    .padding(horizontal = AppSpacing.md, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (opt.alias.isNotEmpty()) "${opt.id} · ${opt.alias.substringBefore(' ')}" else opt.id,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    text = opt.offsetLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
