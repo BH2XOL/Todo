@@ -5,9 +5,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,14 +44,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,9 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -77,10 +72,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import com.bh2xol.todo.core.db.SaveItemResult
 import com.bh2xol.todo.core.db.TodoRepository
 import com.bh2xol.todo.core.i18n.tr
@@ -97,19 +90,17 @@ import com.bh2xol.todo.core.ui.LocalIsCompactPhone
 import com.bh2xol.todo.core.ui.cardSurfaceColor
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
-import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 private const val PAGER_PAGE_COUNT = 20_000
 private const val PAGER_ANCHOR = PAGER_PAGE_COUNT / 2
-private const val MINUTES_PER_STEP = 15
-private const val MIN_TIMED_DURATION_MINUTES = 30
+private val BAR_EDGE_HOT_ZONE = 22.dp
+private val TIMED_EDGE_HOT_ZONE = 12.dp
 
 private val HOLIDAY_REST_COLOR = Color(0xFFDC2626)
 private val HOLIDAY_WORK_COLOR = Color(0xFF64748B)
@@ -155,7 +146,7 @@ fun CalendarScreen(
     var currentWeekStart by remember { mutableStateOf(anchorWeekStart) }
     var selectedMonthDay by remember { mutableStateOf<LocalDate?>(null) }
 
-    var isDraggingTask by remember { mutableStateOf(false) }
+    val dragController = remember(scope) { CalendarDragController(scope) }
     var showPeriodPicker by remember { mutableStateOf(false) }
     var showQuickAdd by remember { mutableStateOf(false) }
     var inspectedItemId by remember { mutableStateOf<String?>(null) }
@@ -263,7 +254,24 @@ fun CalendarScreen(
         inspectedItemId?.let { id -> allItems.firstOrNull { it.id == id } }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    SideEffect {
+        dragController.onCommit = ::saveItemWithConflictToast
+        dragController.currentItems = allItems
+        dragController.use24Hour = use24Hour
+    }
+    LaunchedEffect(allItems) {
+        dragController.onItemsChanged(allItems)
+    }
+    LaunchedEffect(mode, weekSubMode) {
+        dragController.clear()
+    }
+
+    CompositionLocalProvider(LocalCalendarDragController provides dragController) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .onGloballyPositioned { dragController.rootCoordinates = it },
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -313,7 +321,7 @@ fun CalendarScreen(
                 CalendarMode.YEAR -> {
                     HorizontalPager(
                         state = yearPagerState,
-                        userScrollEnabled = !isDraggingTask,
+                        userScrollEnabled = !dragController.pagerLocked,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         key = { it },
                     ) { page ->
@@ -335,7 +343,7 @@ fun CalendarScreen(
                 CalendarMode.MONTH -> {
                     HorizontalPager(
                         state = monthPagerState,
-                        userScrollEnabled = !isDraggingTask,
+                        userScrollEnabled = !dragController.pagerLocked,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         key = { it },
                     ) { page ->
@@ -350,8 +358,6 @@ fun CalendarScreen(
                                 selectedMonthDay = if (selectedMonthDay == day) null else day
                             },
                             onInspectItem = { item -> inspectedItemId = item.id },
-                            onDraggingChanged = { dragging -> isDraggingTask = dragging },
-                            onSaveItem = ::saveItemWithConflictToast,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -360,7 +366,7 @@ fun CalendarScreen(
                 CalendarMode.WEEK -> {
                     HorizontalPager(
                         state = weekPagerState,
-                        userScrollEnabled = !isDraggingTask && !compact,
+                        userScrollEnabled = !dragController.pagerLocked && !compact,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         key = { it },
                     ) { page ->
@@ -373,8 +379,6 @@ fun CalendarScreen(
                                 use24Hour = use24Hour,
                                 zone = zone,
                                 onInspectItem = { item -> inspectedItemId = item.id },
-                                onDraggingChanged = { dragging -> isDraggingTask = dragging },
-                                onSaveItem = ::saveItemWithConflictToast,
                                 modifier = Modifier.fillMaxSize(),
                             )
 
@@ -384,8 +388,6 @@ fun CalendarScreen(
                                 isCompactPhone = compact,
                                 zone = zone,
                                 onInspectItem = { item -> inspectedItemId = item.id },
-                                onDraggingChanged = { dragging -> isDraggingTask = dragging },
-                                onSaveItem = ::saveItemWithConflictToast,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -393,6 +395,9 @@ fun CalendarScreen(
                 }
             }
         }
+
+        // Top-level ghost overlay (renders dragged / pending / returning previews across rows)
+        CalendarDragGhostOverlay(controller = dragController)
 
         // Right-side floating inspector popover (Pad) or bottom sheet (Phone)
         CalendarInspectorPopover(
@@ -410,6 +415,7 @@ fun CalendarScreen(
             onItemsChanged = onItemsChanged,
             onDismiss = { inspectedItemId = null },
         )
+        }
     }
 
     if (showPeriodPicker) {
@@ -1293,8 +1299,6 @@ private fun MonthParentBarsView(
     zone: ZoneId,
     onSelectDay: (LocalDate) -> Unit,
     onInspectItem: (TodoItem) -> Unit,
-    onDraggingChanged: (Boolean) -> Unit,
-    onSaveItem: (TodoItem) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val spans = remember(month, allItems) { CalendarProjection.parentSpansForMonth(month, allItems, zone) }
@@ -1336,7 +1340,6 @@ private fun MonthParentBarsView(
             color = surfaceColor,
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                var activeWeekRow by remember { mutableIntStateOf(-1) }
                 for (w in 0 until weekCount) {
                     val weekCells = (0 until 7).map { col ->
                         val dayNum = w * 7 + col - shift + 1
@@ -1355,8 +1358,7 @@ private fun MonthParentBarsView(
                     BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth()
-                            .zIndex(if (activeWeekRow == w) 20f else 0f),
+                            .fillMaxWidth(),
                     ) {
                         val density = LocalDensity.current
                         val dayColWidthPx = with(density) { (maxWidth / 7f).toPx() }.coerceAtLeast(1f)
@@ -1538,11 +1540,6 @@ private fun MonthParentBarsView(
                                                     height = 20.dp,
                                                     isDashed = false,
                                                     onInspect = { onInspectItem(span.item) },
-                                                    onDraggingChanged = { dragging ->
-                                                        activeWeekRow = if (dragging) w else -1
-                                                        onDraggingChanged(dragging)
-                                                    },
-                                                    onSaveItem = onSaveItem,
                                                     modifier = Modifier.weight(spanCols.toFloat()),
                                                 ) {
                                                     Text(
@@ -1615,8 +1612,9 @@ private fun MonthParentBarsView(
 }
 
 /**
- * Shared horizontal connected task bar with seamless per-edge border drawing,
- * long-press drag to shift days, and left/right edge handles to resize dates.
+ * Stateless horizontal connected task bar (task-bar layer).
+ * It never translates or resizes itself: while dragged it fades in place (keeping its slot)
+ * and the root ghost layer renders the live preview. Edge hot zones lock the pager on DOWN.
  */
 @Composable
 private fun DraggableHorizontalTaskBar(
@@ -1629,23 +1627,39 @@ private fun DraggableHorizontalTaskBar(
     height: Dp,
     isDashed: Boolean,
     onInspect: () -> Unit,
-    onDraggingChanged: (Boolean) -> Unit,
-    onSaveItem: (TodoItem) -> Boolean,
     modifier: Modifier = Modifier,
     rowHeightPx: Float = 0f,
     allowResize: Boolean = true,
     allowDrag: Boolean = true,
+    ghostSubtitle: String? = null,
     content: @Composable () -> Unit,
 ) {
-    val latestItem by rememberUpdatedState(item)
-    val latestSave by rememberUpdatedState(onSaveItem)
-    val latestDragChanged by rememberUpdatedState(onDraggingChanged)
-    var dragOffsetX by remember { mutableFloatStateOf(0f) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    var resizeStartX by remember { mutableFloatStateOf(0f) }
-    var resizeEndX by remember { mutableFloatStateOf(0f) }
-    var barWidthPx by remember { mutableFloatStateOf(dayColWidthPx) }
-    var isActive by remember { mutableStateOf(false) }
+    val controller = LocalCalendarDragController.current
+    val faded = controller?.isFaded(item.id) == true
+    val editable = item.startAtMillis != null
+    val canResizeStart = allowResize && editable && !leftConnected
+    val canResizeEnd = allowResize && editable && !rightConnected
+    val minExtentPx = with(LocalDensity.current) { 24.dp.toPx() }
+        .coerceAtLeast(dayColWidthPx * 0.55f)
+
+    val dragModifier = rememberCalendarDragModifier(
+        spec = CalendarDragSpec(
+            item = item,
+            axis = CalendarDragAxis.DAYS,
+            allowMove = allowDrag && editable,
+            allowResizeStart = canResizeStart,
+            allowResizeEnd = canResizeEnd,
+            colWidthPx = dayColWidthPx,
+            rowHeightPx = rowHeightPx,
+            minExtentPx = minExtentPx,
+            accent = accent,
+            title = item.title,
+            subtitle = ghostSubtitle,
+            zone = zone,
+        ),
+        edgeHotZone = BAR_EDGE_HOT_ZONE,
+        onTap = onInspect,
+    )
 
     val shape = RoundedCornerShape(
         topStart = if (leftConnected) 0.dp else 6.dp,
@@ -1653,103 +1667,33 @@ private fun DraggableHorizontalTaskBar(
         topEnd = if (rightConnected) 0.dp else 6.dp,
         bottomEnd = if (rightConnected) 0.dp else 6.dp,
     )
-    val fillColor = accent.copy(alpha = if (isDashed) 0.08f else if (isActive) 0.26f else 0.17f)
-    val strokeColor = accent.copy(alpha = if (isDashed) 0.55f else if (isActive) 0.80f else 0.50f)
+    val fillColor = accent.copy(alpha = if (isDashed) 0.08f else 0.17f)
+    val strokeColor = accent.copy(alpha = if (isDashed) 0.55f else 0.50f)
 
-    val minWidthPx = (dayColWidthPx * 0.55f).coerceAtLeast(24f)
-    val maxLeftDelta = (barWidthPx - minWidthPx).coerceAtLeast(0f)
-    val clampedLeftDelta = resizeStartX.coerceAtMost(maxLeftDelta)
-    val minRightDelta = -(barWidthPx - minWidthPx).coerceAtLeast(0f)
-    val clampedRightDelta = resizeEndX.coerceAtLeast(minRightDelta)
-
-    // Outer container stays stationary during edge resize to prevent pointer-frame feedback loops.
     Box(
         modifier = modifier
             .height(height)
-            .zIndex(if (isActive) 10f else 0f)
-            .onSizeChanged { size ->
-                if (size.width > 0) {
-                    barWidthPx = size.width.toFloat()
-                }
-            }
             .padding(
                 start = if (leftConnected) 0.dp else 2.dp,
                 end = if (rightConnected) 0.dp else 2.dp,
             ),
         contentAlignment = Alignment.CenterStart,
     ) {
-        // Visually resized & translated pill (actual width adjusts cleanly from pinned opposite edge)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .layout { measurable, constraints ->
-                    val baseW = constraints.maxWidth.coerceAtLeast(1)
-                    val deltaW = (-clampedLeftDelta + clampedRightDelta).roundToInt()
-                    val targetW = (baseW + deltaW).coerceAtLeast(minWidthPx.roundToInt().coerceAtMost(baseW))
-                    val placeable = measurable.measure(
-                        constraints.copy(minWidth = targetW, maxWidth = targetW)
-                    )
-                    layout(constraints.maxWidth, constraints.maxHeight) {
-                        placeable.place(
-                            x = (dragOffsetX + clampedLeftDelta).roundToInt(),
-                            y = dragOffsetY.roundToInt(),
-                        )
-                    }
-                }
+                .graphicsLayer { alpha = if (faded) 0.3f else 1f }
                 .clip(shape)
                 .background(fillColor)
                 .drawConnectedBorders(
                     color = strokeColor,
-                    strokeWidth = if (isActive) 1.2.dp else 0.9.dp,
+                    strokeWidth = 0.9.dp,
                     cornerRadius = 6.dp,
                     drawLeft = !leftConnected,
                     drawRight = !rightConnected,
                     dashed = isDashed,
                 )
-                .clickable(onClick = onInspect)
-                .then(
-                    if (allowDrag && item.startAtMillis != null) {
-                        Modifier.pointerInput(item.id, dayColWidthPx, rowHeightPx) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    isActive = true
-                                    latestDragChanged(true)
-                                },
-                                onDragEnd = {
-                                    val deltaCols = (dragOffsetX / dayColWidthPx).roundToInt()
-                                    val deltaRows = if (rowHeightPx > 0f) {
-                                        (dragOffsetY / rowHeightPx).roundToInt()
-                                    } else {
-                                        0
-                                    }
-                                    val deltaDays = deltaCols + deltaRows * 7
-                                    dragOffsetX = 0f
-                                    dragOffsetY = 0f
-                                    isActive = false
-                                    latestDragChanged(false)
-                                    if (deltaDays != 0) {
-                                        latestSave(shiftItemByDays(latestItem, deltaDays, zone))
-                                    }
-                                },
-                                onDragCancel = {
-                                    dragOffsetX = 0f
-                                    dragOffsetY = 0f
-                                    isActive = false
-                                    latestDragChanged(false)
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    dragOffsetX += dragAmount.x
-                                    if (rowHeightPx > 0f) {
-                                        dragOffsetY += dragAmount.y
-                                    }
-                                },
-                            )
-                        }
-                    } else {
-                        Modifier
-                    }
-                ),
+                .then(dragModifier),
             contentAlignment = Alignment.CenterStart,
         ) {
             Box(
@@ -1761,100 +1705,28 @@ private fun DraggableHorizontalTaskBar(
                 content()
             }
 
-            if (allowResize && !leftConnected && item.startAtMillis != null) {
+            if (canResizeStart) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .padding(start = 2.dp)
-                        .width(2.5.dp)
-                        .height(10.dp)
+                        .padding(start = 2.5.dp)
+                        .width(3.dp)
+                        .height(12.dp)
                         .clip(CircleShape)
-                        .background(accent.copy(alpha = if (isActive) 0.9f else 0.45f)),
+                        .background(accent.copy(alpha = 0.6f)),
                 )
             }
-            if (allowResize && !rightConnected && item.startAtMillis != null) {
+            if (canResizeEnd) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(end = 2.dp)
-                        .width(2.5.dp)
-                        .height(10.dp)
+                        .padding(end = 2.5.dp)
+                        .width(3.dp)
+                        .height(12.dp)
                         .clip(CircleShape)
-                        .background(accent.copy(alpha = if (isActive) 0.9f else 0.45f)),
+                        .background(accent.copy(alpha = 0.6f)),
                 )
             }
-        }
-
-        // Left edge resize handle (stationary coordinate frame, widened 18dp touch target)
-        if (allowResize && !leftConnected && item.startAtMillis != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .width(18.dp)
-                    .fillMaxHeight()
-                    .pointerInput(item.id, dayColWidthPx) {
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                isActive = true
-                                latestDragChanged(true)
-                            },
-                            onDragEnd = {
-                                val deltaDays = (clampedLeftDelta / dayColWidthPx).roundToInt()
-                                resizeStartX = 0f
-                                isActive = false
-                                latestDragChanged(false)
-                                if (deltaDays != 0) {
-                                    latestSave(resizeItemStartByDays(latestItem, deltaDays, zone))
-                                }
-                            },
-                            onDragCancel = {
-                                resizeStartX = 0f
-                                isActive = false
-                                latestDragChanged(false)
-                            },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                resizeStartX += dragAmount
-                            },
-                        )
-                    },
-            )
-        }
-
-        // Right edge resize handle (stationary coordinate frame, widened 18dp touch target)
-        if (allowResize && !rightConnected && item.startAtMillis != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(18.dp)
-                    .fillMaxHeight()
-                    .pointerInput(item.id, dayColWidthPx) {
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                isActive = true
-                                latestDragChanged(true)
-                            },
-                            onDragEnd = {
-                                val deltaDays = (clampedRightDelta / dayColWidthPx).roundToInt()
-                                resizeEndX = 0f
-                                isActive = false
-                                latestDragChanged(false)
-                                if (deltaDays != 0) {
-                                    latestSave(resizeItemEndByDays(latestItem, deltaDays, zone))
-                                }
-                            },
-                            onDragCancel = {
-                                resizeEndX = 0f
-                                isActive = false
-                                latestDragChanged(false)
-                            },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                resizeEndX += dragAmount
-                            },
-                        )
-                    },
-            )
         }
     }
 }
@@ -1986,8 +1858,6 @@ private fun WeekScheduleView(
     use24Hour: Boolean,
     zone: ZoneId,
     onInspectItem: (TodoItem) -> Unit,
-    onDraggingChanged: (Boolean) -> Unit,
-    onSaveItem: (TodoItem) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val schedule = remember(weekStart, allItems, zone) {
@@ -2108,8 +1978,7 @@ private fun WeekScheduleView(
                                 allowDrag = !entry.isUntimed,
                                 allowResize = !entry.isUntimed,
                                 onInspect = { onInspectItem(entry.item) },
-                                onDraggingChanged = onDraggingChanged,
-                                onSaveItem = onSaveItem,
+                                ghostSubtitle = entry.parentTitle,
                                 modifier = Modifier
                                     .offset(x = xOffset, y = yOffset)
                                     .width(stripColWidth * spanCols),
@@ -2279,11 +2148,8 @@ private fun WeekScheduleView(
                             heightDp = heightDp,
                             dayColWidthPx = colWidthPx,
                             hourHeightPx = hourHeightPx,
-                            use24Hour = use24Hour,
                             zone = zone,
                             onInspect = { onInspectItem(block.childItem) },
-                            onDraggingChanged = onDraggingChanged,
-                            onSaveItem = onSaveItem,
                         )
                     }
                 }
@@ -2301,72 +2167,45 @@ private fun DraggableTimedBlock(
     heightDp: Dp,
     dayColWidthPx: Float,
     hourHeightPx: Float,
-    use24Hour: Boolean,
     zone: ZoneId,
     onInspect: () -> Unit,
-    onDraggingChanged: (Boolean) -> Unit,
-    onSaveItem: (TodoItem) -> Boolean,
 ) {
-    val latestBlock by rememberUpdatedState(block)
-    val latestSave by rememberUpdatedState(onSaveItem)
-    val latestDragChanged by rememberUpdatedState(onDraggingChanged)
+    val controller = LocalCalendarDragController.current
+    val faded = controller?.isFaded(block.childItem.id) == true
     val accent = accessibleAccentColor(block.colorHex)
     val shape = RoundedCornerShape(6.dp)
-
-    var dragX by remember { mutableFloatStateOf(0f) }
-    var dragY by remember { mutableFloatStateOf(0f) }
-    var resizeTopY by remember { mutableFloatStateOf(0f) }
-    var resizeBottomY by remember { mutableFloatStateOf(0f) }
-    var isActive by remember { mutableStateOf(false) }
-
-    val density = LocalDensity.current
-    val previewHeight = (heightDp + with(density) { (resizeBottomY - resizeTopY).toDp() }).coerceAtLeast(22.dp)
     val showTwoLines = heightDp >= 36.dp && widthDp >= 52.dp && !block.parentTitle.isNullOrBlank()
+
+    val dragModifier = rememberCalendarDragModifier(
+        spec = CalendarDragSpec(
+            item = block.childItem,
+            axis = CalendarDragAxis.TIMED,
+            allowMove = block.childItem.startAtMillis != null,
+            allowResizeStart = block.childItem.startAtMillis != null,
+            allowResizeEnd = block.childItem.startAtMillis != null,
+            colWidthPx = dayColWidthPx,
+            rowHeightPx = hourHeightPx,
+            minExtentPx = hourHeightPx * CalendarDragMath.MIN_TIMED_DURATION_MINUTES / 60f,
+            accent = accent,
+            title = block.childItem.title,
+            subtitle = block.parentTitle,
+            zone = zone,
+        ),
+        edgeHotZone = TIMED_EDGE_HOT_ZONE,
+        onTap = onInspect,
+    )
 
     Box(
         modifier = Modifier
             .offset(x = xOffset, y = topDp)
             .width(widthDp)
-            .height(previewHeight)
-            .zIndex(if (isActive) 12f else 1f)
-            .offset {
-                IntOffset(dragX.roundToInt(), (dragY + resizeTopY).roundToInt())
-            }
+            .height(heightDp)
             .padding(horizontal = 1.5.dp, vertical = 1.dp)
+            .graphicsLayer { alpha = if (faded) 0.3f else 1f }
             .clip(shape)
-            .background(accent.copy(alpha = if (isActive) 0.25f else 0.16f))
+            .background(accent.copy(alpha = 0.16f))
             .border(0.9.dp, accent.copy(alpha = 0.52f), shape)
-            .clickable(onClick = onInspect)
-            .pointerInput(block.childItem.id, dayColWidthPx, hourHeightPx) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = {
-                        isActive = true
-                        latestDragChanged(true)
-                    },
-                    onDragEnd = {
-                        val deltaDays = (dragX / dayColWidthPx).roundToInt()
-                        val deltaMinutes = snapMinutes((dragY / hourHeightPx) * 60f)
-                        dragX = 0f
-                        dragY = 0f
-                        isActive = false
-                        latestDragChanged(false)
-                        if (deltaDays != 0 || deltaMinutes != 0) {
-                            latestSave(shiftItemByDaysAndMinutes(latestBlock.childItem, deltaDays, deltaMinutes, zone))
-                        }
-                    },
-                    onDragCancel = {
-                        dragX = 0f
-                        dragY = 0f
-                        isActive = false
-                        latestDragChanged(false)
-                    },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        dragX += dragAmount.x
-                        dragY += dragAmount.y
-                    },
-                )
-            },
+            .then(dragModifier),
     ) {
         Column(
             modifier = Modifier
@@ -2415,72 +2254,15 @@ private fun DraggableTimedBlock(
             }
         }
 
-        // Top edge resize handle
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(8.dp)
-                .pointerInput(block.childItem.id, hourHeightPx) {
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            isActive = true
-                            latestDragChanged(true)
-                        },
-                        onDragEnd = {
-                            val deltaMinutes = snapMinutes((resizeTopY / hourHeightPx) * 60f)
-                            resizeTopY = 0f
-                            isActive = false
-                            latestDragChanged(false)
-                            if (deltaMinutes != 0) {
-                                latestSave(resizeTimedStartByMinutes(latestBlock.childItem, deltaMinutes))
-                            }
-                        },
-                        onDragCancel = {
-                            resizeTopY = 0f
-                            isActive = false
-                            latestDragChanged(false)
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            resizeTopY += dragAmount
-                        },
-                    )
-                },
-        )
-
-        // Bottom edge resize handle
+        // Visible bottom grip hinting the resize hot zone
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(8.dp)
-                .pointerInput(block.childItem.id, hourHeightPx) {
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            isActive = true
-                            latestDragChanged(true)
-                        },
-                        onDragEnd = {
-                            val deltaMinutes = snapMinutes((resizeBottomY / hourHeightPx) * 60f)
-                            resizeBottomY = 0f
-                            isActive = false
-                            latestDragChanged(false)
-                            if (deltaMinutes != 0) {
-                                latestSave(resizeTimedEndByMinutes(latestBlock.childItem, deltaMinutes))
-                            }
-                        },
-                        onDragCancel = {
-                            resizeBottomY = 0f
-                            isActive = false
-                            latestDragChanged(false)
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            resizeBottomY += dragAmount
-                        },
-                    )
-                },
+                .padding(bottom = 2.dp)
+                .width(14.dp)
+                .height(2.5.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.45f)),
         )
     }
 }
@@ -2498,8 +2280,6 @@ private fun WeekTasksSwimlaneView(
     isCompactPhone: Boolean,
     zone: ZoneId,
     onInspectItem: (TodoItem) -> Unit,
-    onDraggingChanged: (Boolean) -> Unit,
-    onSaveItem: (TodoItem) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val swimlanes = remember(weekStart, allItems, zone) {
@@ -2688,8 +2468,7 @@ private fun WeekTasksSwimlaneView(
                                         allowDrag = !bar.isUntimed,
                                         allowResize = !bar.isUntimed,
                                         onInspect = { onInspectItem(bar.childItem) },
-                                        onDraggingChanged = onDraggingChanged,
-                                        onSaveItem = onSaveItem,
+                                        ghostSubtitle = lane.parentTitle,
                                         modifier = Modifier
                                             .offset(x = xOffset, y = yOffset)
                                             .width(colWidth * spanCols),
@@ -2768,98 +2547,6 @@ private fun Modifier.drawConnectedBorders(
             )
         }
     }
-}
-
-private fun snapMinutes(rawMinutes: Float): Int =
-    (rawMinutes / MINUTES_PER_STEP).roundToInt() * MINUTES_PER_STEP
-
-private fun shiftItemByDays(item: TodoItem, deltaDays: Int, zone: ZoneId): TodoItem {
-    val startMs = item.startAtMillis ?: return item
-    val newStart = Instant.ofEpochMilli(startMs).atZone(zone).plusDays(deltaDays.toLong()).toInstant().toEpochMilli()
-    val newEnd = item.endAtMillis?.let {
-        Instant.ofEpochMilli(it).atZone(zone).plusDays(deltaDays.toLong()).toInstant().toEpochMilli()
-    }
-    return item.copy(
-        startAtMillis = newStart,
-        endAtMillis = newEnd,
-        updatedAtMillis = System.currentTimeMillis(),
-    )
-}
-
-private fun shiftItemByDaysAndMinutes(
-    item: TodoItem,
-    deltaDays: Int,
-    deltaMinutes: Int,
-    zone: ZoneId,
-): TodoItem {
-    val startMs = item.startAtMillis ?: return item
-    val newStartZdt = Instant.ofEpochMilli(startMs).atZone(zone)
-        .plusDays(deltaDays.toLong())
-        .plusMinutes(deltaMinutes.toLong())
-    val newEndMs = item.endAtMillis?.let {
-        Instant.ofEpochMilli(it).atZone(zone)
-            .plusDays(deltaDays.toLong())
-            .plusMinutes(deltaMinutes.toLong())
-            .toInstant()
-            .toEpochMilli()
-    }
-    return item.copy(
-        startAtMillis = newStartZdt.toInstant().toEpochMilli(),
-        endAtMillis = newEndMs,
-        updatedAtMillis = System.currentTimeMillis(),
-    )
-}
-
-private fun resizeItemStartByDays(item: TodoItem, deltaDays: Int, zone: ZoneId): TodoItem {
-    val startMs = item.startAtMillis ?: return item
-    val endMs = item.endAtMillis ?: startMs
-    val newStart = Instant.ofEpochMilli(startMs).atZone(zone).plusDays(deltaDays.toLong()).toInstant().toEpochMilli()
-    val clampedStart = newStart.coerceAtMost(endMs)
-    return item.copy(
-        startAtMillis = clampedStart,
-        endAtMillis = endMs,
-        isRangeMode = endMs > clampedStart,
-        updatedAtMillis = System.currentTimeMillis(),
-    )
-}
-
-private fun resizeItemEndByDays(item: TodoItem, deltaDays: Int, zone: ZoneId): TodoItem {
-    val startMs = item.startAtMillis ?: return item
-    val endMs = item.endAtMillis ?: startMs
-    val newEnd = Instant.ofEpochMilli(endMs).atZone(zone).plusDays(deltaDays.toLong()).toInstant().toEpochMilli()
-    val clampedEnd = newEnd.coerceAtLeast(startMs)
-    return item.copy(
-        startAtMillis = startMs,
-        endAtMillis = clampedEnd,
-        isRangeMode = clampedEnd > startMs,
-        updatedAtMillis = System.currentTimeMillis(),
-    )
-}
-
-private fun resizeTimedStartByMinutes(item: TodoItem, deltaMinutes: Int): TodoItem {
-    val startMs = item.startAtMillis ?: return item
-    val minDurMs = MIN_TIMED_DURATION_MINUTES * 60_000L
-    val endMs = (item.endAtMillis ?: (startMs + minDurMs)).coerceAtLeast(startMs + minDurMs)
-    val newStart = (startMs + deltaMinutes * 60_000L).coerceAtMost(endMs - minDurMs)
-    return item.copy(
-        startAtMillis = newStart,
-        endAtMillis = endMs,
-        isRangeMode = true,
-        updatedAtMillis = System.currentTimeMillis(),
-    )
-}
-
-private fun resizeTimedEndByMinutes(item: TodoItem, deltaMinutes: Int): TodoItem {
-    val startMs = item.startAtMillis ?: return item
-    val minDurMs = MIN_TIMED_DURATION_MINUTES * 60_000L
-    val endMs = (item.endAtMillis ?: (startMs + minDurMs)).coerceAtLeast(startMs + minDurMs)
-    val newEnd = (endMs + deltaMinutes * 60_000L).coerceAtLeast(startMs + minDurMs)
-    return item.copy(
-        startAtMillis = startMs,
-        endAtMillis = newEnd,
-        isRangeMode = true,
-        updatedAtMillis = System.currentTimeMillis(),
-    )
 }
 
 private fun timeValidationMessage(reason: TimeValidationResult): String = when (reason) {
