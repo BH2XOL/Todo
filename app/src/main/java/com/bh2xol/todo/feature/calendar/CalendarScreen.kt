@@ -68,6 +68,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -1334,6 +1336,7 @@ private fun MonthParentBarsView(
             color = surfaceColor,
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
+                var activeWeekRow by remember { mutableIntStateOf(-1) }
                 for (w in 0 until weekCount) {
                     val weekCells = (0 until 7).map { col ->
                         val dayNum = w * 7 + col - shift + 1
@@ -1352,10 +1355,12 @@ private fun MonthParentBarsView(
                     BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
+                            .fillMaxWidth()
+                            .zIndex(if (activeWeekRow == w) 20f else 0f),
                     ) {
                         val density = LocalDensity.current
                         val dayColWidthPx = with(density) { (maxWidth / 7f).toPx() }.coerceAtLeast(1f)
+                        val weekRowHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
 
                         // Clickable day cells + subtle vertical column dividers
                         Row(modifier = Modifier.fillMaxSize()) {
@@ -1528,11 +1533,15 @@ private fun MonthParentBarsView(
                                                     leftConnected = leftConnected,
                                                     rightConnected = rightConnected,
                                                     dayColWidthPx = dayColWidthPx,
+                                                    rowHeightPx = weekRowHeightPx,
                                                     zone = zone,
                                                     height = 20.dp,
                                                     isDashed = false,
                                                     onInspect = { onInspectItem(span.item) },
-                                                    onDraggingChanged = onDraggingChanged,
+                                                    onDraggingChanged = { dragging ->
+                                                        activeWeekRow = if (dragging) w else -1
+                                                        onDraggingChanged(dragging)
+                                                    },
                                                     onSaveItem = onSaveItem,
                                                     modifier = Modifier.weight(spanCols.toFloat()),
                                                 ) {
@@ -1623,6 +1632,7 @@ private fun DraggableHorizontalTaskBar(
     onDraggingChanged: (Boolean) -> Unit,
     onSaveItem: (TodoItem) -> Boolean,
     modifier: Modifier = Modifier,
+    rowHeightPx: Float = 0f,
     allowResize: Boolean = true,
     allowDrag: Boolean = true,
     content: @Composable () -> Unit,
@@ -1631,8 +1641,10 @@ private fun DraggableHorizontalTaskBar(
     val latestSave by rememberUpdatedState(onSaveItem)
     val latestDragChanged by rememberUpdatedState(onDraggingChanged)
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var resizeStartX by remember { mutableFloatStateOf(0f) }
     var resizeEndX by remember { mutableFloatStateOf(0f) }
+    var barWidthPx by remember { mutableFloatStateOf(dayColWidthPx) }
     var isActive by remember { mutableStateOf(false) }
 
     val shape = RoundedCornerShape(
@@ -1641,81 +1653,144 @@ private fun DraggableHorizontalTaskBar(
         topEnd = if (rightConnected) 0.dp else 6.dp,
         bottomEnd = if (rightConnected) 0.dp else 6.dp,
     )
-    val fillColor = accent.copy(alpha = if (isDashed) 0.08f else 0.17f)
-    val strokeColor = accent.copy(alpha = if (isDashed) 0.55f else 0.50f)
+    val fillColor = accent.copy(alpha = if (isDashed) 0.08f else if (isActive) 0.26f else 0.17f)
+    val strokeColor = accent.copy(alpha = if (isDashed) 0.55f else if (isActive) 0.80f else 0.50f)
 
+    val minWidthPx = (dayColWidthPx * 0.55f).coerceAtLeast(24f)
+    val maxLeftDelta = (barWidthPx - minWidthPx).coerceAtLeast(0f)
+    val clampedLeftDelta = resizeStartX.coerceAtMost(maxLeftDelta)
+    val minRightDelta = -(barWidthPx - minWidthPx).coerceAtLeast(0f)
+    val clampedRightDelta = resizeEndX.coerceAtLeast(minRightDelta)
+
+    // Outer container stays stationary during edge resize to prevent pointer-frame feedback loops.
     Box(
         modifier = modifier
             .height(height)
             .zIndex(if (isActive) 10f else 0f)
+            .onSizeChanged { size ->
+                if (size.width > 0) {
+                    barWidthPx = size.width.toFloat()
+                }
+            }
             .padding(
                 start = if (leftConnected) 0.dp else 2.dp,
                 end = if (rightConnected) 0.dp else 2.dp,
-            )
-            .graphicsLayer {
-                translationX = dragOffsetX + resizeStartX
-                scaleX = if (isActive) 1.01f else 1f
-            }
-            .clip(shape)
-            .background(fillColor)
-            .drawConnectedBorders(
-                color = strokeColor,
-                strokeWidth = 0.9.dp,
-                cornerRadius = 6.dp,
-                drawLeft = !leftConnected,
-                drawRight = !rightConnected,
-                dashed = isDashed,
-            )
-            .clickable(onClick = onInspect)
-            .then(
-                if (allowDrag && item.startAtMillis != null) {
-                    Modifier.pointerInput(item.id, dayColWidthPx) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = {
-                                isActive = true
-                                latestDragChanged(true)
-                            },
-                            onDragEnd = {
-                                val deltaDays = (dragOffsetX / dayColWidthPx).roundToInt()
-                                dragOffsetX = 0f
-                                isActive = false
-                                latestDragChanged(false)
-                                if (deltaDays != 0) {
-                                    latestSave(shiftItemByDays(latestItem, deltaDays, zone))
-                                }
-                            },
-                            onDragCancel = {
-                                dragOffsetX = 0f
-                                isActive = false
-                                latestDragChanged(false)
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                dragOffsetX += dragAmount.x
-                            },
-                        )
-                    }
-                } else {
-                    Modifier
-                }
             ),
         contentAlignment = Alignment.CenterStart,
     ) {
+        // Visually resized & translated pill (actual width adjusts cleanly from pinned opposite edge)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 6.dp),
+                .layout { measurable, constraints ->
+                    val baseW = constraints.maxWidth.coerceAtLeast(1)
+                    val deltaW = (-clampedLeftDelta + clampedRightDelta).roundToInt()
+                    val targetW = (baseW + deltaW).coerceAtLeast(minWidthPx.roundToInt().coerceAtMost(baseW))
+                    val placeable = measurable.measure(
+                        constraints.copy(minWidth = targetW, maxWidth = targetW)
+                    )
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        placeable.place(
+                            x = (dragOffsetX + clampedLeftDelta).roundToInt(),
+                            y = dragOffsetY.roundToInt(),
+                        )
+                    }
+                }
+                .clip(shape)
+                .background(fillColor)
+                .drawConnectedBorders(
+                    color = strokeColor,
+                    strokeWidth = if (isActive) 1.2.dp else 0.9.dp,
+                    cornerRadius = 6.dp,
+                    drawLeft = !leftConnected,
+                    drawRight = !rightConnected,
+                    dashed = isDashed,
+                )
+                .clickable(onClick = onInspect)
+                .then(
+                    if (allowDrag && item.startAtMillis != null) {
+                        Modifier.pointerInput(item.id, dayColWidthPx, rowHeightPx) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    isActive = true
+                                    latestDragChanged(true)
+                                },
+                                onDragEnd = {
+                                    val deltaCols = (dragOffsetX / dayColWidthPx).roundToInt()
+                                    val deltaRows = if (rowHeightPx > 0f) {
+                                        (dragOffsetY / rowHeightPx).roundToInt()
+                                    } else {
+                                        0
+                                    }
+                                    val deltaDays = deltaCols + deltaRows * 7
+                                    dragOffsetX = 0f
+                                    dragOffsetY = 0f
+                                    isActive = false
+                                    latestDragChanged(false)
+                                    if (deltaDays != 0) {
+                                        latestSave(shiftItemByDays(latestItem, deltaDays, zone))
+                                    }
+                                },
+                                onDragCancel = {
+                                    dragOffsetX = 0f
+                                    dragOffsetY = 0f
+                                    isActive = false
+                                    latestDragChanged(false)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragOffsetX += dragAmount.x
+                                    if (rowHeightPx > 0f) {
+                                        dragOffsetY += dragAmount.y
+                                    }
+                                },
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                ),
             contentAlignment = Alignment.CenterStart,
         ) {
-            content()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                content()
+            }
+
+            if (allowResize && !leftConnected && item.startAtMillis != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 2.dp)
+                        .width(2.5.dp)
+                        .height(10.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = if (isActive) 0.9f else 0.45f)),
+                )
+            }
+            if (allowResize && !rightConnected && item.startAtMillis != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 2.dp)
+                        .width(2.5.dp)
+                        .height(10.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = if (isActive) 0.9f else 0.45f)),
+                )
+            }
         }
 
-        // Left edge resize handle
+        // Left edge resize handle (stationary coordinate frame, widened 18dp touch target)
         if (allowResize && !leftConnected && item.startAtMillis != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .width(10.dp)
+                    .width(18.dp)
                     .fillMaxHeight()
                     .pointerInput(item.id, dayColWidthPx) {
                         detectHorizontalDragGestures(
@@ -1724,7 +1799,7 @@ private fun DraggableHorizontalTaskBar(
                                 latestDragChanged(true)
                             },
                             onDragEnd = {
-                                val deltaDays = (resizeStartX / dayColWidthPx).roundToInt()
+                                val deltaDays = (clampedLeftDelta / dayColWidthPx).roundToInt()
                                 resizeStartX = 0f
                                 isActive = false
                                 latestDragChanged(false)
@@ -1746,12 +1821,12 @@ private fun DraggableHorizontalTaskBar(
             )
         }
 
-        // Right edge resize handle
+        // Right edge resize handle (stationary coordinate frame, widened 18dp touch target)
         if (allowResize && !rightConnected && item.startAtMillis != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .width(10.dp)
+                    .width(18.dp)
                     .fillMaxHeight()
                     .pointerInput(item.id, dayColWidthPx) {
                         detectHorizontalDragGestures(
@@ -1760,7 +1835,7 @@ private fun DraggableHorizontalTaskBar(
                                 latestDragChanged(true)
                             },
                             onDragEnd = {
-                                val deltaDays = (resizeEndX / dayColWidthPx).roundToInt()
+                                val deltaDays = (clampedRightDelta / dayColWidthPx).roundToInt()
                                 resizeEndX = 0f
                                 isActive = false
                                 latestDragChanged(false)
