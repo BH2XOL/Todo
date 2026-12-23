@@ -390,11 +390,12 @@ fun CalendarQuickAddDialog(
             }
         },
         confirmButton = {
+            val titleRequiredMsg = tr("calendar.title_required", "请输入任务标题")
             TextButton(
                 onClick = {
                     val trimmed = title.trim()
                     if (trimmed.isEmpty()) {
-                        errorMessage = tr("calendar.title_required", "请输入任务标题")
+                        errorMessage = titleRequiredMsg
                         return@TextButton
                     }
                     val cleanPendingTag = tagInput.trim().removePrefix("#")

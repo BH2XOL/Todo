@@ -366,6 +366,11 @@ private fun InspectorBody(
             }
         }
 
+        val undoActionLabel = tr("action.undo", "撤销")
+        val completedPrefix = tr("toast.task_completed_prefix", "已完成")
+        val reopenedPrefix = tr("toast.task_reopened_prefix", "已恢复")
+        val deletedPrefix = tr("toast.task_deleted_prefix", "已删除")
+
         fun toggleCompleteWithUndo(target: TodoItem) {
             val previous = target
             val toggled = target.toggleComplete()
@@ -375,13 +380,13 @@ private fun InspectorBody(
                     if (snackbarHostState != null) {
                         scope.launch {
                             val msg = if (toggled.status == TaskStatus.COMPLETED) {
-                                tr("toast.task_completed", "已完成「${target.title}」")
+                                "$completedPrefix「${target.title}」"
                             } else {
-                                tr("toast.task_reopened", "已恢复「${target.title}」")
+                                "$reopenedPrefix「${target.title}」"
                             }
                             snackbarHostState.showUndoSnackbar(
                                 message = msg,
-                                actionLabel = tr("action.undo", "撤销"),
+                                actionLabel = undoActionLabel,
                                 onUndo = {
                                     repository.saveItem(previous)
                                     onItemsChanged()
@@ -404,8 +409,8 @@ private fun InspectorBody(
             if (snackbarHostState != null) {
                 scope.launch {
                     snackbarHostState.showUndoSnackbar(
-                        message = tr("toast.task_deleted", "已删除「${target.title}」"),
-                        actionLabel = tr("action.undo", "撤销"),
+                        message = "$deletedPrefix「${target.title}」",
+                        actionLabel = undoActionLabel,
                         onUndo = {
                             repository.restoreItemSubtree(subtree)
                             onItemsChanged()
