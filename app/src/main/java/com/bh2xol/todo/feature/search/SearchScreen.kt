@@ -221,10 +221,10 @@ fun SearchScreen(
                     label = {
                         Text(
                             text = when (p) {
-                                Priority.HIGH -> "高"
-                                Priority.MEDIUM -> "中"
-                                Priority.LOW -> "低"
-                                Priority.NONE -> "无"
+                                Priority.HIGH -> tr("quadrant.q1", "重要且紧急")
+                                Priority.MEDIUM -> tr("quadrant.q2", "重要不紧急")
+                                Priority.LOW -> tr("quadrant.q3", "紧急不重要")
+                                Priority.NONE -> tr("quadrant.q4", "不紧急不重要")
                             },
                             style = MaterialTheme.typography.labelMedium,
                         )

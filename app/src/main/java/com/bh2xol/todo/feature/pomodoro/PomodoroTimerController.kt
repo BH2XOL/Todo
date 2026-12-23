@@ -94,6 +94,23 @@ class PomodoroTimerController(
         }
     }
 
+    fun updateDurations(
+        focus: Int,
+        shortBreak: Int,
+        longBreak: Int,
+        cycles: Int = cyclesBeforeLongBreak,
+    ) {
+        focusMinutes = focus.coerceIn(1, 180)
+        shortBreakMinutes = shortBreak.coerceIn(1, 60)
+        longBreakMinutes = longBreak.coerceIn(1, 90)
+        cyclesBeforeLongBreak = cycles.coerceIn(1, 10)
+        if (!isRunning) {
+            remainingSeconds = phaseDurationSeconds(currentPhase)
+            startedAtMillis = null
+            endAtMillis = null
+        }
+    }
+
     fun selectTask(taskId: String?) {
         linkedTaskId = taskId
     }

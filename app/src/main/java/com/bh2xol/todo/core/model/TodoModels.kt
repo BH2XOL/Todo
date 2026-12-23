@@ -113,7 +113,7 @@ data class TodoItem(
     }
 
     fun toggleComplete(nowMillis: Long = System.currentTimeMillis()): TodoItem {
-        return if (status == TaskStatus.COMPLETED) {
+        return if (status.isDoneOrAbandoned) {
             copy(status = TaskStatus.ACTIVE, completedAtMillis = null, updatedAtMillis = nowMillis)
         } else {
             copy(status = TaskStatus.COMPLETED, completedAtMillis = nowMillis, updatedAtMillis = nowMillis)

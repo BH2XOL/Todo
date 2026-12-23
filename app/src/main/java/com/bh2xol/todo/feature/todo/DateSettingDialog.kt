@@ -33,7 +33,6 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bh2xol.todo.core.i18n.tr
 import com.bh2xol.todo.core.model.RepeatRule
+import com.bh2xol.todo.core.ui.AppAlertDialog
 import com.bh2xol.todo.core.ui.AppSpacing
 import com.bh2xol.todo.core.ui.AppTimeFormatter
 import java.time.DayOfWeek
@@ -118,10 +118,8 @@ fun QuickDateActionDialog(
         )
     }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
                 text = tr("action.set_date", "日期"),
@@ -139,7 +137,7 @@ fun QuickDateActionDialog(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         QuickDateActionRow(
@@ -190,7 +188,7 @@ fun QuickDateActionDialog(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         QuickDateActionRow(
@@ -344,10 +342,8 @@ fun DetailedDatePickerDialog(
     var enableReminder by remember { mutableStateOf(initialReminderMillis != null) }
     var repeatRule by remember { mutableStateOf(initialRepeat) }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
         title = {
             ModeSegmentedPill(
                 isRangeMode = isRangeMode,
@@ -372,7 +368,7 @@ fun DetailedDatePickerDialog(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Column(
                         modifier = Modifier
@@ -461,7 +457,7 @@ fun DetailedDatePickerDialog(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Column(
                         modifier = Modifier
@@ -580,7 +576,7 @@ fun DetailedDatePickerDialog(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Column(
                         modifier = Modifier

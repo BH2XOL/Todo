@@ -278,10 +278,10 @@ fun IdeaOutlinePane(
                             onDismissRequest = { showPriorityMenu = false },
                         ) {
                             listOf(
-                                Priority.HIGH to tr("priority.high", "高优先级"),
-                                Priority.MEDIUM to tr("priority.medium", "中优先级"),
-                                Priority.LOW to tr("priority.low", "低优先级"),
-                                Priority.NONE to tr("priority.none", "无优先级"),
+                                Priority.HIGH to tr("quadrant.q1", "重要且紧急"),
+                                Priority.MEDIUM to tr("quadrant.q2", "重要不紧急"),
+                                Priority.LOW to tr("quadrant.q3", "紧急不重要"),
+                                Priority.NONE to tr("quadrant.q4", "不紧急不重要"),
                             ).forEach { (priority, label) ->
                                 DropdownMenuItem(
                                     leadingIcon = { PriorityFlagIcon(priority = priority, size = 18.dp) },

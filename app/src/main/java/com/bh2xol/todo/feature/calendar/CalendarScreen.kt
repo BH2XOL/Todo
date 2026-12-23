@@ -55,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -475,31 +476,41 @@ private fun MiniYearMonthGrid(
     val first = ym.atDay(1)
     val shift = (first.dayOfWeek.value - firstDayOfWeek.value + 7) % 7
     val days = ym.lengthOfMonth()
-    val rows = (shift + days + 6) / 7
     val busyColor = MaterialTheme.colorScheme.primary
 
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             for (i in 0 until 7) {
                 val dow = DayOfWeek.of(((firstDayOfWeek.value - 1 + i) % 7) + 1)
                 Text(
                     text = shortDayLabel(dow),
                     modifier = Modifier.weight(1f),
                     textAlign = TextAlign.Center,
-                    fontSize = 9.sp,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 9.sp,
+                        lineHeight = 11.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                 )
             }
         }
 
-        for (r in 0 until rows) {
-            Row(modifier = Modifier.fillMaxWidth()) {
+        // Fixed 6 rows so all 12 month cards share identical height and align cleanly
+        for (r in 0 until 6) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 for (c in 0 until 7) {
                     val d = r * 7 + c - shift + 1
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(20.dp),
+                            .height(22.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (d in 1..days) {
@@ -508,7 +519,7 @@ private fun MiniYearMonthGrid(
                             val isToday = date == today
                             Box(
                                 modifier = Modifier
-                                    .size(18.dp)
+                                    .size(20.dp)
                                     .clip(CircleShape)
                                     .background(
                                         when {
@@ -528,8 +539,13 @@ private fun MiniYearMonthGrid(
                             ) {
                                 Text(
                                     text = d.toString(),
-                                    fontSize = 9.sp,
-                                    fontWeight = if (isToday || isBusy) FontWeight.SemiBold else FontWeight.Normal,
+                                    textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        lineHeight = 10.sp,
+                                        fontWeight = if (isToday || isBusy) FontWeight.SemiBold else FontWeight.Normal,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
                                     color = when {
                                         isBusy -> MaterialTheme.colorScheme.onPrimary
                                         isToday -> busyColor

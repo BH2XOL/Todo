@@ -31,10 +31,9 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -65,6 +64,9 @@ import com.bh2xol.todo.core.i18n.tr
 import com.bh2xol.todo.core.model.CountdownItem
 import com.bh2xol.todo.core.model.DefaultParentPalette
 import com.bh2xol.todo.core.theme.accessibleAccentColor
+import com.bh2xol.todo.core.ui.AppAlertDialog
+import com.bh2xol.todo.core.ui.AppDialogDefaults
+import com.bh2xol.todo.core.ui.AppDropdownMenu
 import com.bh2xol.todo.core.ui.AppEmptyState
 import com.bh2xol.todo.core.ui.AppPageHeader
 import com.bh2xol.todo.core.ui.AppSoftBadge
@@ -189,7 +191,7 @@ fun CountdownScreen(
     }
 
     deletingItem?.let { target ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { deletingItem = null },
             title = { Text("删除纪念日") },
             text = { Text("确定要删除「${target.title}」吗？该操作无法撤销。") },
@@ -325,7 +327,7 @@ private fun CountdownCard(
                             modifier = Modifier.size(18.dp),
                         )
                     }
-                    DropdownMenu(
+                    AppDropdownMenu(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false },
                     ) {
@@ -504,7 +506,7 @@ private fun CountdownEditorDialog(
     var titleError by remember(initial) { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) tr("countdown.add", "新建纪念日") else "编辑纪念日") },
         text = {
@@ -647,6 +649,11 @@ private fun CountdownEditorDialog(
         )
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
+            shape = AppDialogDefaults.shape,
+            tonalElevation = AppDialogDefaults.tonalElevation,
+            colors = DatePickerDefaults.colors(
+                containerColor = AppDialogDefaults.containerColor,
+            ),
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -665,7 +672,12 @@ private fun CountdownEditorDialog(
                 }
             },
         ) {
-            DatePicker(state = datePickerState)
+            DatePicker(
+                state = datePickerState,
+                colors = DatePickerDefaults.colors(
+                    containerColor = AppDialogDefaults.containerColor,
+                ),
+            )
         }
     }
 }

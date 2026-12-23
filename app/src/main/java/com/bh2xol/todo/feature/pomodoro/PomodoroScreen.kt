@@ -32,19 +32,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,7 +60,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -76,20 +81,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bh2xol.todo.core.i18n.LocalI18n
 import com.bh2xol.todo.core.i18n.tr
+import com.bh2xol.todo.core.model.FolderKind
 import com.bh2xol.todo.core.model.PomodoroSession
+import com.bh2xol.todo.core.model.TimeConstraintValidator
+import com.bh2xol.todo.core.model.TodoFolder
 import com.bh2xol.todo.core.model.TodoItem
 import com.bh2xol.todo.core.theme.accessibleAccentColor
+import com.bh2xol.todo.core.ui.AppAlertDialog
 import com.bh2xol.todo.core.ui.AppPageHeader
 import com.bh2xol.todo.core.ui.AppSoftBadge
 import com.bh2xol.todo.core.ui.AppSpacing
 import com.bh2xol.todo.core.ui.LocalIsCompactPhone
 import com.bh2xol.todo.core.ui.cardSurfaceColor
+import com.bh2xol.todo.feature.rail.PriorityFlagIcon
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 
 private const val POMODORO_PREFS_NAME = "todo_pomodoro_prefs"
 private const val KEY_ENABLE_SOUND = "enable_sound"
 private const val KEY_ENABLE_VIBRATION = "enable_vibration"
+private const val KEY_FOCUS_MINUTES = "focus_minutes"
+private const val KEY_SHORT_BREAK_MINUTES = "short_break_minutes"
+private const val KEY_LONG_BREAK_MINUTES = "long_break_minutes"
+private const val KEY_CYCLES_LONG_BREAK = "cycles_long_break"
 
 /**
  * Serene, minimalist Pomodoro Focus Mode screen backed by an app-level [PomodoroTimerController]
@@ -103,13 +117,26 @@ fun PomodoroScreen(
     sessions: List<PomodoroSession>,
     onSessionCompleted: (PomodoroSession) -> Unit,
     modifier: Modifier = Modifier,
+    folders: List<TodoFolder> = emptyList(),
 ) {
     val context = LocalContext.current
     val prefs = remember(context) {
         context.getSharedPreferences(POMODORO_PREFS_NAME, Context.MODE_PRIVATE)
     }
 
+    LaunchedEffect(prefs) {
+        if (prefs.contains(KEY_FOCUS_MINUTES) || prefs.contains(KEY_SHORT_BREAK_MINUTES) || prefs.contains(KEY_LONG_BREAK_MINUTES)) {
+            controller.updateDurations(
+                focus = prefs.getInt(KEY_FOCUS_MINUTES, controller.focusMinutes),
+                shortBreak = prefs.getInt(KEY_SHORT_BREAK_MINUTES, controller.shortBreakMinutes),
+                longBreak = prefs.getInt(KEY_LONG_BREAK_MINUTES, controller.longBreakMinutes),
+                cycles = prefs.getInt(KEY_CYCLES_LONG_BREAK, controller.cyclesBeforeLongBreak),
+            )
+        }
+    }
+
     var showTaskPicker by remember { mutableStateOf(false) }
+    var showDurationSettings by remember { mutableStateOf(false) }
     var showStats by remember { mutableStateOf(false) }
     var enableSound by remember(prefs) { mutableStateOf(prefs.getBoolean(KEY_ENABLE_SOUND, true)) }
     var enableVibration by remember(prefs) { mutableStateOf(prefs.getBoolean(KEY_ENABLE_VIBRATION, true)) }
@@ -185,6 +212,16 @@ fun PomodoroScreen(
                 title = tr("pomodoro.title", "专注"),
                 hideTitleOnCompactPhone = true,
                 actions = {
+                    IconButton(
+                        onClick = { showDurationSettings = true },
+                        enabled = !controller.isRunning,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = "自定义时长",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     IconButton(onClick = { showStats = true }) {
                         Icon(
                             imageVector = Icons.Outlined.BarChart,
@@ -235,51 +272,6 @@ fun PomodoroScreen(
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-
-                DropdownMenu(
-                    expanded = showTaskPicker,
-                    onDismissRequest = { showTaskPicker = false },
-                ) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = tr("pomodoro.free_focus", "自由专注"),
-                                fontWeight = if (controller.linkedTaskId == null) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (controller.linkedTaskId == null) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                            )
-                        },
-                        onClick = {
-                            controller.selectTask(null)
-                            showTaskPicker = false
-                        },
-                    )
-                    activeTasks.take(20).forEach { task ->
-                        val isSelected = task.id == controller.linkedTaskId
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = task.title,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                )
-                            },
-                            onClick = {
-                                controller.selectTask(task.id)
-                                showTaskPicker = false
-                            },
                         )
                     }
                 }
@@ -566,12 +558,364 @@ fun PomodoroScreen(
         }
     }
 
+    if (showTaskPicker) {
+        PomodoroTaskPickerDialog(
+            folders = folders,
+            allItems = activeTasks,
+            selectedTaskId = controller.linkedTaskId,
+            onSelectTask = { taskId ->
+                controller.selectTask(taskId)
+                showTaskPicker = false
+            },
+            onDismiss = { showTaskPicker = false },
+        )
+    }
+
+    if (showDurationSettings) {
+        PomodoroDurationDialog(
+            initialFocus = controller.focusMinutes,
+            initialShortBreak = controller.shortBreakMinutes,
+            initialLongBreak = controller.longBreakMinutes,
+            initialCycles = controller.cyclesBeforeLongBreak,
+            onSave = { focus, shortBreak, longBreak, cycles ->
+                controller.updateDurations(focus, shortBreak, longBreak, cycles)
+                prefs.edit()
+                    .putInt(KEY_FOCUS_MINUTES, focus)
+                    .putInt(KEY_SHORT_BREAK_MINUTES, shortBreak)
+                    .putInt(KEY_LONG_BREAK_MINUTES, longBreak)
+                    .putInt(KEY_CYCLES_LONG_BREAK, cycles)
+                    .apply()
+                showDurationSettings = false
+            },
+            onDismiss = { showDurationSettings = false },
+        )
+    }
+
     if (showStats) {
         PomodoroStatsDialog(
             sessions = sessions,
             allItems = allItems,
             onDismiss = { showStats = false },
         )
+    }
+}
+
+@Composable
+private fun PomodoroTaskPickerDialog(
+    folders: List<TodoFolder>,
+    allItems: List<TodoItem>,
+    selectedTaskId: String?,
+    onSelectTask: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val expandedFolders = remember { mutableStateMapOf<String, Boolean>() }
+    val expandedRoots = remember { mutableStateMapOf<String, Boolean>() }
+    val groupedByFolder = remember(allItems, folders) {
+        val folderIds = folders.map { it.id }.toSet()
+        val roots = allItems.filter { it.parentId == null }
+        val known = folders.map { f ->
+            f to TimeConstraintValidator.sortByPriority(roots.filter { it.folderId == f.id })
+        }
+        val orphans = roots.filter { it.folderId !in folderIds }
+        if (orphans.isNotEmpty()) {
+            known + (TodoFolder(id = "_other", name = "其他", kind = FolderKind.CUSTOM) to TimeConstraintValidator.sortByPriority(orphans))
+        } else {
+            known
+        }
+    }
+
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择专注任务") },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(360.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                item(key = "free_focus") {
+                    val isFree = selectedTaskId == null
+                    Surface(
+                        onClick = { onSelectTask(null) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isFree) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.TaskAlt,
+                                contentDescription = null,
+                                tint = if (isFree) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = tr("pomodoro.free_focus", "自由专注"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isFree) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isFree) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+
+                groupedByFolder.forEach { (folder, roots) ->
+                    if (roots.isEmpty()) return@forEach
+                    val folderExpanded = expandedFolders[folder.id] ?: true
+                    val folderLabel = when (folder.kind) {
+                        FolderKind.TODAY -> tr("todo.today", "今天")
+                        FolderKind.INBOX -> tr("todo.inbox", "收集箱")
+                        else -> folder.name
+                    }
+                    item(key = "folder_${folder.id}") {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { expandedFolders[folder.id] = !folderExpanded }
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (folderExpanded) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = folderLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            AppSoftBadge(text = "${roots.size}")
+                        }
+                    }
+
+                    if (folderExpanded) {
+                        roots.forEach { root ->
+                            val outline = TimeConstraintValidator.buildOutline(root.id, allItems)
+                            val rootExpanded = expandedRoots[root.id] ?: false
+                            val rootSelected = root.id == selectedTaskId
+                            item(key = "root_${root.id}") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 10.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (rootSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+                                        .clickable { onSelectTask(root.id) }
+                                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (outline.isNotEmpty()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .clickable { expandedRoots[root.id] = !rootExpanded },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = if (rootExpanded) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowRight,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    } else {
+                                        Spacer(Modifier.width(22.dp))
+                                    }
+                                    PriorityFlagIcon(priority = root.priority, size = 14.dp)
+                                    Text(
+                                        text = root.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (rootSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (rootSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (outline.isNotEmpty()) {
+                                        Text(
+                                            text = "${outline.size}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (rootExpanded) {
+                                items(outline, key = { "sub_${it.item.id}" }) { node ->
+                                    val isSelected = node.item.id == selectedTaskId
+                                    val indent = (34 + node.depth.coerceAtMost(3) * 14).dp
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = indent)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+                                            .clickable { onSelectTask(node.item.id) }
+                                            .padding(horizontal = 8.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = node.numberLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        PriorityFlagIcon(priority = node.item.priority, size = 13.dp)
+                                        Text(
+                                            text = node.item.title,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(tr("action.close", "关闭"))
+            }
+        },
+    )
+}
+
+@Composable
+private fun PomodoroDurationDialog(
+    initialFocus: Int,
+    initialShortBreak: Int,
+    initialLongBreak: Int,
+    initialCycles: Int,
+    onSave: (focus: Int, shortBreak: Int, longBreak: Int, cycles: Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var focus by remember { mutableIntStateOf(initialFocus) }
+    var shortBreak by remember { mutableIntStateOf(initialShortBreak) }
+    var longBreak by remember { mutableIntStateOf(initialLongBreak) }
+    var cycles by remember { mutableIntStateOf(initialCycles) }
+
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("自定义专注时长") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                DurationStepperRow(
+                    label = "专注时长",
+                    valueText = "$focus 分钟",
+                    onDecrement = { if (focus > 5) focus -= 5 else if (focus > 1) focus -= 1 },
+                    onIncrement = { if (focus < 180) focus = (focus + 5).coerceAtMost(180) },
+                )
+                DurationStepperRow(
+                    label = "短休息",
+                    valueText = "$shortBreak 分钟",
+                    onDecrement = { if (shortBreak > 1) shortBreak -= 1 },
+                    onIncrement = { if (shortBreak < 60) shortBreak += 1 },
+                )
+                DurationStepperRow(
+                    label = "长休息",
+                    valueText = "$longBreak 分钟",
+                    onDecrement = { if (longBreak > 5) longBreak -= 5 else if (longBreak > 1) longBreak -= 1 },
+                    onIncrement = { if (longBreak < 90) longBreak = (longBreak + 5).coerceAtMost(90) },
+                )
+                DurationStepperRow(
+                    label = "长休息间隔",
+                    valueText = "$cycles 轮专注",
+                    onDecrement = { if (cycles > 1) cycles -= 1 },
+                    onIncrement = { if (cycles < 10) cycles += 1 },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(focus, shortBreak, longBreak, cycles) }) {
+                Text(tr("action.save", "保存"))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(tr("action.cancel", "取消"))
+            }
+        },
+    )
+}
+
+@Composable
+private fun DurationStepperRow(
+    label: String,
+    valueText: String,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                onClick = onDecrement,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.size(30.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Remove, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+            }
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.widthIn(min = 66.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Surface(
+                onClick = onIncrement,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.size(30.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
     }
 }
 
@@ -635,7 +979,7 @@ private fun PomodoroStatsDialog(
     }
     val yearMinutes = remember(heatmap) { heatmap.values.sum() }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(

@@ -16,11 +16,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -554,6 +559,7 @@ fun TodoRootApp() {
                             NavModule.POMODORO -> PomodoroScreen(
                                 controller = pomodoroController,
                                 allItems = allItems,
+                                folders = folders,
                                 sessions = pomodoroSessions,
                                 onSessionCompleted = { session ->
                                     scope.launch {
@@ -691,13 +697,20 @@ fun TodoRootApp() {
 
                     Scaffold(
                         containerColor = Color.Transparent,
-                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
+                        snackbarHost = {
+                            SnackbarHost(
+                                hostState = snackbarHostState,
+                                modifier = Modifier.imePadding(),
+                            )
+                        },
                     ) { innerPadding ->
                         if (isWidePad) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(innerPadding),
+                                    .padding(innerPadding)
+                                    .imePadding(),
                             ) {
                                 if (selectedModule == NavModule.TODO) {
                                     Row(modifier = Modifier.weight(0.25f).fillMaxHeight()) {
@@ -782,7 +795,9 @@ fun TodoRootApp() {
 
                             ModalNavigationDrawer(
                                 drawerState = drawerState,
-                                modifier = Modifier.padding(innerPadding),
+                                modifier = Modifier
+                                    .padding(innerPadding)
+                                    .imePadding(),
                                 drawerContent = {
                                     ModalDrawerSheet(
                                         modifier = Modifier.width(284.dp),

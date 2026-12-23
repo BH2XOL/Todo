@@ -26,7 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DateRange
@@ -555,6 +555,9 @@ fun TodoWorkspaceContent(
 
     fun toggleCompleteWithUndo(beforeItem: TodoItem) {
         val updated = beforeItem.toggleComplete()
+        val prevStatus = beforeItem.status
+        val prevCompletedAt = beforeItem.completedAtMillis
+        val itemId = beforeItem.id
         if (saveWithValidation(updated) && updated.status == TaskStatus.COMPLETED && snackbarHostState != null) {
             val msg = formatSnackbarMessage(completedSnackbarTpl, beforeItem.title)
             coroutineScope.launch {
@@ -562,7 +565,14 @@ fun TodoWorkspaceContent(
                     message = msg,
                     actionLabel = undoLabel,
                     onUndo = {
-                        repository.saveItem(beforeItem)
+                        val latest = repository.listAllItems().firstOrNull { it.id == itemId } ?: beforeItem
+                        repository.saveItem(
+                            latest.copy(
+                                status = prevStatus,
+                                completedAtMillis = prevCompletedAt,
+                                updatedAtMillis = System.currentTimeMillis(),
+                            ),
+                        )
                         onItemsChanged()
                     },
                 )
@@ -704,30 +714,29 @@ fun TodoWorkspaceContent(
                                 modifier = Modifier.weight(1f),
                             )
                             val canAdd = quickInput.isNotBlank()
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (canAdd) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainer
-                                        },
-                                    )
-                                    .clickable(enabled = canAdd) { submitQuickInput() },
-                                contentAlignment = Alignment.Center,
+                            Surface(
+                                onClick = { submitQuickInput() },
+                                enabled = canAdd,
+                                shape = RoundedCornerShape(11.dp),
+                                color = if (canAdd) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f)
+                                },
+                                modifier = Modifier.size(width = 40.dp, height = 34.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = tr("todo.add_subtask", "添加"),
-                                    tint = if (canAdd) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(18.dp),
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowUpward,
+                                        contentDescription = tr("action.add", "添加"),
+                                        tint = if (canAdd) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                        },
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }

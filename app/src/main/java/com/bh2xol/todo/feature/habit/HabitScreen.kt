@@ -33,8 +33,6 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -64,6 +62,8 @@ import com.bh2xol.todo.core.model.HabitItem
 import com.bh2xol.todo.core.model.HabitLog
 import com.bh2xol.todo.core.theme.LocalIsDarkTheme
 import com.bh2xol.todo.core.theme.accessibleAccentColor
+import com.bh2xol.todo.core.ui.AppAlertDialog
+import com.bh2xol.todo.core.ui.AppDropdownMenu
 import com.bh2xol.todo.core.ui.AppEmptyState
 import com.bh2xol.todo.core.ui.AppPageHeader
 import com.bh2xol.todo.core.ui.AppSoftBadge
@@ -215,7 +215,7 @@ fun HabitScreen(
     }
 
     deletingHabit?.let { target ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { deletingHabit = null },
             title = { Text("删除习惯") },
             text = { Text("确定要删除「${target.name}」吗？该操作无法撤销。") },
@@ -331,7 +331,7 @@ private fun HabitCard(
                             modifier = Modifier.size(18.dp),
                         )
                     }
-                    DropdownMenu(
+                    AppDropdownMenu(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false },
                     ) {
@@ -667,7 +667,7 @@ private fun HabitEditorDialog(
     var targetPerWeek by remember(initial) { mutableIntStateOf((initial?.targetPerWeek ?: 7).coerceIn(1, 7)) }
     var nameError by remember(initial) { mutableStateOf(false) }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) tr("habit.add", "新建习惯") else "编辑习惯") },
         text = {

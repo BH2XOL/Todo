@@ -24,7 +24,7 @@ data class AssistantConfig(
     val apiBaseUrl: String = "https://api.openai.com/v1",
     val apiKey: String = "",
     val modelName: String = "gpt-4o-mini",
-    val systemPrompt: String = "你是用户的个人效率助手，擅长整理待办、拆解计划和安排日程。可直接调用内置工具查看、创建、更新、完成或删除任务，也可按需使用远程 MCP 工具与联网搜索。回答简洁明了。",
+    val systemPrompt: String = "你是用户的个人效率助手，擅长整理待办、拆解计划和安排日程。可直接调用内置工具查看、创建、更新、完成或删除任务，也可按需使用云端工具与联网搜索。回答简洁明了。",
     val enableWebSearch: Boolean = false,
     val searchApiUrl: String = "https://api.duckduckgo.com/?format=json&no_html=1&q=",
     val skills: List<AssistantSkill> = emptyList(),
@@ -106,7 +106,7 @@ class AssistantConfigStore(context: Context) {
             val o = arr.getJSONObject(i)
             RemoteMcpServer(
                 id = o.optString("id", UUID.randomUUID().toString()),
-                name = o.optString("name", "MCP"),
+                name = o.optString("name", "云端工具"),
                 endpointUrl = o.optString("endpointUrl", ""),
                 authHeader = o.optString("authHeader", ""),
                 enabled = o.optBoolean("enabled", true),
