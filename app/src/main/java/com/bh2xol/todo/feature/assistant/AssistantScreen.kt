@@ -639,6 +639,8 @@ private fun AssistantConfigView(
     var prompt by remember(initial) { mutableStateOf(initial.systemPrompt) }
     var webSearch by remember(initial) { mutableStateOf(initial.enableWebSearch) }
     var searchUrl by remember(initial) { mutableStateOf(initial.searchApiUrl) }
+    var searchKey by remember(initial) { mutableStateOf(initial.searchApiKey) }
+    var showSearchKey by remember { mutableStateOf(false) }
     var skills by remember(initial) { mutableStateOf(initial.skills) }
     var mcps by remember(initial) { mutableStateOf(initial.mcpServers) }
 
@@ -693,6 +695,7 @@ private fun AssistantConfigView(
                             systemPrompt = prompt,
                             enableWebSearch = webSearch,
                             searchApiUrl = searchUrl,
+                            searchApiKey = searchKey,
                             skills = skills,
                             mcpServers = mcps,
                         )
@@ -992,7 +995,53 @@ private fun AssistantConfigView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = AppSpacing.lg, end = AppSpacing.lg, bottom = AppSpacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.sm),
                     ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                onClick = { searchUrl = "https://api.deepseek.com/v1/tools/search" },
+                                shape = CircleShape,
+                                color = if (searchUrl.contains("api.deepseek.com")) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                            ) {
+                                Text(
+                                    text = "DeepSeek 搜索",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (searchUrl.contains("api.deepseek.com")) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                            Surface(
+                                onClick = { searchUrl = "https://api.duckduckgo.com/?format=json&no_html=1&q=" },
+                                shape = CircleShape,
+                                color = if (searchUrl.contains("duckduckgo.com")) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                            ) {
+                                Text(
+                                    text = "DuckDuckGo",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (searchUrl.contains("duckduckgo.com")) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
                         OutlinedTextField(
                             value = searchUrl,
                             onValueChange = { searchUrl = it },
@@ -1000,6 +1049,32 @@ private fun AssistantConfigView(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        if (searchUrl.contains("api.deepseek.com")) {
+                            OutlinedTextField(
+                                value = searchKey,
+                                onValueChange = { searchKey = it },
+                                label = { Text("搜索密钥（留空复用上方模型密钥）") },
+                                singleLine = true,
+                                visualTransformation = if (showSearchKey) {
+                                    VisualTransformation.None
+                                } else {
+                                    PasswordVisualTransformation()
+                                },
+                                trailingIcon = {
+                                    IconButton(onClick = { showSearchKey = !showSearchKey }) {
+                                        Icon(
+                                            imageVector = if (showSearchKey) {
+                                                Icons.Outlined.VisibilityOff
+                                            } else {
+                                                Icons.Outlined.Visibility
+                                            },
+                                            contentDescription = if (showSearchKey) "隐藏密钥" else "显示密钥",
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
 
                     HorizontalDivider(

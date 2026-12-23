@@ -158,6 +158,7 @@ object AssistantEngine {
         args: JSONObject,
         repository: TodoRepository,
         searchApiUrl: String,
+        searchApiKey: String = "",
     ): String {
         return when (name) {
             "list_tasks" -> {
@@ -291,7 +292,7 @@ object AssistantEngine {
             }
             "web_search" -> {
                 val q = args.optString("query")
-                performWebSearch(searchApiUrl, q)
+                performWebSearch(searchApiUrl, q, searchApiKey)
             }
             else -> """{"ok":false,"error":"未知内置工具: $name"}"""
         }
@@ -368,7 +369,8 @@ object AssistantEngine {
                     val toolOutput = if (mcpMatch != null) {
                         callMcpTool(mcpMatch.server, mcpMatch.name, fnArgs)
                     } else {
-                        executeBuiltInTool(fnName, fnArgs, repository, config.searchApiUrl)
+                        val effectiveSearchKey = config.searchApiKey.ifBlank { config.apiKey }
+                        executeBuiltInTool(fnName, fnArgs, repository, config.searchApiUrl, effectiveSearchKey)
                     }
 
                     messages.put(
@@ -450,11 +452,26 @@ object AssistantEngine {
         return sessionId
     }
 
-    private fun performWebSearch(baseUrl: String, query: String): String = runCatching {
+    private fun performWebSearch(baseUrl: String, query: String, apiKey: String = ""): String = runCatching {
+        val cleanUrl = baseUrl.trim()
+        if (cleanUrl.contains("api.deepseek.com")) {
+            require(apiKey.isNotBlank()) { "请先在助手设置中填写 DeepSeek 访问密钥" }
+            val payload = JSONObject()
+                .put("query", query)
+                .put("count", 5)
+                .put("need_content", false)
+                .toString()
+            val resp = postJsonWithHeaders(
+                url = cleanUrl,
+                body = payload,
+                authHeader = "Bearer $apiKey",
+            )
+            return resp.json.toString().take(4000)
+        }
         val encoded = URLEncoder.encode(query, "UTF-8")
         var conn: HttpURLConnection? = null
         try {
-            conn = (URL(baseUrl + encoded).openConnection() as HttpURLConnection).apply {
+            conn = (URL(cleanUrl + encoded).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 10_000
                 readTimeout = 15_000

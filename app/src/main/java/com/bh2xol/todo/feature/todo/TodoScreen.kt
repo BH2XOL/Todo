@@ -488,6 +488,12 @@ fun TodoWorkspaceContent(
         mutableFloatStateOf(defaultDetailFraction.coerceIn(0.32f, 0.72f))
     }
     var quickInput by remember { mutableStateOf("") }
+    var quickDraftDate by remember { mutableStateOf<DateSelectionResult?>(null) }
+    var quickDraftTags by remember { mutableStateOf<List<String>>(emptyList()) }
+    var quickDraftPriority by remember { mutableStateOf(com.bh2xol.todo.core.model.Priority.NONE) }
+    var showQuickDatePicker by remember { mutableStateOf(false) }
+    var showQuickTagDialog by remember { mutableStateOf(false) }
+    var showQuickPriorityMenu by remember { mutableStateOf(false) }
     var showCompletedSection by remember { mutableStateOf(true) }
     var timeError by remember { mutableStateOf<String?>(null) }
 
@@ -584,17 +590,27 @@ fun TodoWorkspaceContent(
         if (raw.isEmpty()) return
         val parsed = TodoQuickAddParser.parse(raw)
         val parentCount = allItems.count { it.parentId == null }
+        val mergedTags = (quickDraftTags + parsed.tags).distinct()
+        val startAt = quickDraftDate?.startAtMillis ?: parsed.startAtMillis
+        val endAt = quickDraftDate?.endAtMillis ?: parsed.endAtMillis
         val created = TodoItem(
             id = UUID.randomUUID().toString(),
             folderId = selectedFolderId,
             title = parsed.title,
+            priority = quickDraftPriority,
             colorHex = DefaultParentPalette.nextForCount(parentCount),
-            startAtMillis = parsed.startAtMillis,
-            endAtMillis = parsed.endAtMillis,
-            tags = parsed.tags,
+            startAtMillis = startAt,
+            endAtMillis = endAt,
+            isRangeMode = quickDraftDate?.isRangeMode ?: false,
+            reminderAtMillis = quickDraftDate?.reminderAtMillis,
+            repeatRule = quickDraftDate?.repeatRule ?: com.bh2xol.todo.core.model.RepeatRule.NONE,
+            tags = mergedTags,
         )
         saveWithValidation(created)
         quickInput = ""
+        quickDraftDate = null
+        quickDraftTags = emptyList()
+        quickDraftPriority = com.bh2xol.todo.core.model.Priority.NONE
     }
 
     fun handleShare(item: TodoItem, asImage: Boolean) {
@@ -734,6 +750,121 @@ fun TodoWorkspaceContent(
                                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                                         },
                                         modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(AppSpacing.xs))
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppSpacing.xs),
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                    ) {
+                        val hasDraftDate = quickDraftDate?.startAtMillis != null
+                        val draftDateText = quickDraftDate?.startAtMillis?.let { s ->
+                            val e = quickDraftDate?.endAtMillis
+                            if (e != null && e > s) {
+                                "${AppTimeFormatter.formatDateTime(s, use24Hour)} ~ ${AppTimeFormatter.formatDateTime(e, use24Hour)}"
+                            } else {
+                                AppTimeFormatter.formatDateTime(s, use24Hour)
+                            }
+                        } ?: tr("action.set_date", "日期")
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(
+                                    if (hasDraftDate) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                    else MaterialTheme.colorScheme.surfaceContainer,
+                                )
+                                .clickable { showQuickDatePicker = true }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DateRange,
+                                contentDescription = null,
+                                tint = if (hasDraftDate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = draftDateText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (hasDraftDate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(
+                                    if (quickDraftTags.isNotEmpty()) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                    else MaterialTheme.colorScheme.surfaceContainer,
+                                )
+                                .clickable { showQuickTagDialog = true }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = if (quickDraftTags.isNotEmpty()) quickDraftTags.joinToString(" ") { "#$it" } else "# ${tr("todo.tags", "标签")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (quickDraftTags.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+
+                        Box {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(
+                                        if (quickDraftPriority != com.bh2xol.todo.core.model.Priority.NONE) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainer
+                                        },
+                                    )
+                                    .clickable { showQuickPriorityMenu = true }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                com.bh2xol.todo.feature.rail.PriorityFlagIcon(priority = quickDraftPriority, size = 13.dp)
+                                Text(
+                                    text = when (quickDraftPriority) {
+                                        com.bh2xol.todo.core.model.Priority.HIGH -> tr("quadrant.q1", "重要且紧急")
+                                        com.bh2xol.todo.core.model.Priority.MEDIUM -> tr("quadrant.q2", "重要不紧急")
+                                        com.bh2xol.todo.core.model.Priority.LOW -> tr("quadrant.q3", "紧急不重要")
+                                        com.bh2xol.todo.core.model.Priority.NONE -> tr("todo.priority", "优先级")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                            AppDropdownMenu(
+                                expanded = showQuickPriorityMenu,
+                                onDismissRequest = { showQuickPriorityMenu = false },
+                            ) {
+                                listOf(
+                                    com.bh2xol.todo.core.model.Priority.HIGH to tr("quadrant.q1", "重要且紧急"),
+                                    com.bh2xol.todo.core.model.Priority.MEDIUM to tr("quadrant.q2", "重要不紧急"),
+                                    com.bh2xol.todo.core.model.Priority.LOW to tr("quadrant.q3", "紧急不重要"),
+                                    com.bh2xol.todo.core.model.Priority.NONE to tr("quadrant.q4", "不紧急不重要"),
+                                ).forEach { (p, label) ->
+                                    DropdownMenuItem(
+                                        leadingIcon = { com.bh2xol.todo.feature.rail.PriorityFlagIcon(priority = p, size = 16.dp) },
+                                        text = { Text(label) },
+                                        onClick = {
+                                            quickDraftPriority = p
+                                            showQuickPriorityMenu = false
+                                        },
                                     )
                                 }
                             }
@@ -969,6 +1100,25 @@ fun TodoWorkspaceContent(
                         repository.swapSubtaskSortOrder(firstId, secondId)
                         onItemsChanged()
                     },
+                    onAddChildWithMeta = { parentId, title, priority, tags, startMs, endMs, isRange, reminderMs, repeat ->
+                        val parent = allItems.firstOrNull { it.id == parentId }
+                        val child = TodoItem(
+                            id = UUID.randomUUID().toString(),
+                            folderId = selectedRoot.folderId,
+                            parentId = parentId,
+                            title = title,
+                            priority = priority,
+                            tags = tags,
+                            colorHex = selectedRoot.colorHex,
+                            startAtMillis = startMs ?: parent?.startAtMillis,
+                            endAtMillis = endMs ?: parent?.endAtMillis,
+                            isRangeMode = isRange,
+                            reminderAtMillis = reminderMs,
+                            repeatRule = repeat,
+                        )
+                        saveWithValidation(child)
+                    },
+                    firstDayOfWeek = firstDayOfWeek,
                     modifier = Modifier.weight(if (showOnlyDetail) 1f else detailFraction),
                 )
             }
@@ -1107,6 +1257,58 @@ fun TodoWorkspaceContent(
                         updatedAtMillis = System.currentTimeMillis(),
                     ),
                 )
+            },
+        )
+    }
+    if (showQuickDatePicker) {
+        DetailedDatePickerDialog(
+            initialStartMillis = quickDraftDate?.startAtMillis,
+            initialEndMillis = quickDraftDate?.endAtMillis,
+            initialRangeMode = quickDraftDate?.isRangeMode ?: false,
+            initialReminderMillis = quickDraftDate?.reminderAtMillis,
+            initialRepeat = quickDraftDate?.repeatRule ?: com.bh2xol.todo.core.model.RepeatRule.NONE,
+            firstDayOfWeek = firstDayOfWeek,
+            use24Hour = use24Hour,
+            onDismiss = { showQuickDatePicker = false },
+            onConfirm = { res ->
+                quickDraftDate = res
+                showQuickDatePicker = false
+            },
+        )
+    }
+
+    if (showQuickTagDialog) {
+        var tagInput by remember { mutableStateOf(quickDraftTags.joinToString(", ")) }
+        AppAlertDialog(
+            onDismissRequest = { showQuickTagDialog = false },
+            title = { Text("设置标签（可选）") },
+            text = {
+                OutlinedTextField(
+                    value = tagInput,
+                    onValueChange = { tagInput = it },
+                    placeholder = { Text("例如：工作, 设计, 紧急") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        quickDraftTags = tagInput
+                            .split(",", "，", " ")
+                            .map { it.trim().removePrefix("#") }
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                        showQuickTagDialog = false
+                    },
+                ) {
+                    Text(tr("action.confirm", "确定"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showQuickTagDialog = false }) {
+                    Text(tr("action.cancel", "取消"))
+                }
             },
         )
     }

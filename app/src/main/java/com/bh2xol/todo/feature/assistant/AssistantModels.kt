@@ -26,7 +26,8 @@ data class AssistantConfig(
     val modelName: String = "gpt-4o-mini",
     val systemPrompt: String = "你是用户的个人效率助手，擅长整理待办、拆解计划和安排日程。可直接调用内置工具查看、创建、更新、完成或删除任务，也可按需使用云端工具与联网搜索。回答简洁明了。",
     val enableWebSearch: Boolean = false,
-    val searchApiUrl: String = "https://api.duckduckgo.com/?format=json&no_html=1&q=",
+    val searchApiUrl: String = "https://api.deepseek.com/v1/tools/search",
+    val searchApiKey: String = "",
     val skills: List<AssistantSkill> = emptyList(),
     val mcpServers: List<RemoteMcpServer> = emptyList(),
 )
@@ -52,6 +53,7 @@ class AssistantConfigStore(context: Context) {
             enableWebSearch = prefs.getBoolean("enable_web_search", false),
             searchApiUrl = prefs.getString("search_api_url", AssistantConfig().searchApiUrl)
                 ?: AssistantConfig().searchApiUrl,
+            searchApiKey = prefs.getString("search_api_key", "") ?: "",
             skills = skills,
             mcpServers = mcps,
         )
@@ -82,6 +84,7 @@ class AssistantConfigStore(context: Context) {
             .putString("system_prompt", config.systemPrompt)
             .putBoolean("enable_web_search", config.enableWebSearch)
             .putString("search_api_url", config.searchApiUrl.trim())
+            .putString("search_api_key", config.searchApiKey.trim())
             .putString("skills_json", skillsArr.toString())
             .putString("mcp_json", mcpArr.toString())
             .apply()

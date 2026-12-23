@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -35,6 +36,18 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Tag
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -115,6 +128,8 @@ fun IdeaOutlinePane(
     onRemoveAttachment: (TodoItem, String) -> Unit,
     onToggleCompleteSubtask: (TodoItem) -> Unit = { onUpdateItem(it.toggleComplete()) },
     onMoveSubtask: (firstId: String, secondId: String) -> Unit = { _, _ -> },
+    onAddChildWithMeta: ((parentId: String, title: String, priority: Priority, tags: List<String>, startAtMillis: Long?, endAtMillis: Long?, isRangeMode: Boolean, reminderAtMillis: Long?, repeatRule: com.bh2xol.todo.core.model.RepeatRule) -> Unit)? = null,
+    firstDayOfWeek: java.time.DayOfWeek = java.time.DayOfWeek.MONDAY,
     modifier: Modifier = Modifier,
 ) {
     val outlineNodes = remember(rootItem.id, allItems) {
@@ -184,6 +199,10 @@ fun IdeaOutlinePane(
     var showTagDialog by remember { mutableStateOf(false) }
     var newChildForParentId by remember { mutableStateOf<String?>(null) }
     var newChildTitle by remember { mutableStateOf("") }
+    var newChildTags by remember { mutableStateOf("") }
+    var newChildPriority by remember { mutableStateOf(Priority.NONE) }
+    var newChildDate by remember { mutableStateOf<DateSelectionResult?>(null) }
+    var showNewChildDatePicker by remember { mutableStateOf(false) }
     var editingSubtask by remember { mutableStateOf<TodoItem?>(null) }
     var editingSubtaskTitle by remember { mutableStateOf("") }
 
@@ -313,6 +332,18 @@ fun IdeaOutlinePane(
                             onDismissRequest = { showMoreMenu = false },
                         ) {
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PushPin,
+                                        contentDescription = null,
+                                        tint = if (rootItem.isPinned) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
                                 text = {
                                     Text(
                                         if (rootItem.isPinned) {
@@ -333,6 +364,14 @@ fun IdeaOutlinePane(
                                 },
                             )
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Share,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
                                 text = { Text(tr("action.share", "分享")) },
                                 onClick = {
                                     showMoreMenu = false
@@ -340,6 +379,18 @@ fun IdeaOutlinePane(
                                 },
                             )
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (rootItem.status == TaskStatus.ABANDONED) {
+                                            Icons.AutoMirrored.Outlined.Undo
+                                        } else {
+                                            Icons.Outlined.Flag
+                                        },
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
                                 text = {
                                     Text(
                                         if (rootItem.status == TaskStatus.ABANDONED) {
@@ -355,6 +406,14 @@ fun IdeaOutlinePane(
                                 },
                             )
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
                                 text = {
                                     Text(
                                         text = tr("action.delete", "删除"),
@@ -371,6 +430,14 @@ fun IdeaOutlinePane(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                             )
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AccountTree,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
                                 text = { Text(tr("todo.add_subtask", "添加子任务")) },
                                 onClick = {
                                     showMoreMenu = false
@@ -378,6 +445,14 @@ fun IdeaOutlinePane(
                                 },
                             )
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Timer,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
                                 text = { Text(tr("todo.start_pomodoro", "开始专注")) },
                                 onClick = {
                                     showMoreMenu = false
@@ -385,6 +460,18 @@ fun IdeaOutlinePane(
                                 },
                             )
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (rootItem.isNoteMode) {
+                                            Icons.Outlined.CheckBox
+                                        } else {
+                                            Icons.Outlined.Description
+                                        },
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
                                 text = {
                                     Text(
                                         if (rootItem.isNoteMode) {
@@ -405,6 +492,14 @@ fun IdeaOutlinePane(
                                 },
                             )
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AttachFile,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
                                 text = { Text(tr("todo.add_attachment", "添加附件")) },
                                 onClick = {
                                     showMoreMenu = false
@@ -412,6 +507,14 @@ fun IdeaOutlinePane(
                                 },
                             )
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Tag,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
                                 text = { Text(tr("todo.edit_tags", "编辑标签")) },
                                 onClick = {
                                     showMoreMenu = false
@@ -419,6 +522,14 @@ fun IdeaOutlinePane(
                                 },
                             )
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.BookmarkBorder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
                                 text = { Text(tr("todo.save_template", "存为常用")) },
                                 onClick = {
                                     showMoreMenu = false
@@ -426,6 +537,14 @@ fun IdeaOutlinePane(
                                 },
                             )
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ContentCopy,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
                                 text = { Text(tr("todo.create_copy", "创建副本")) },
                                 onClick = {
                                     showMoreMenu = false
@@ -729,14 +848,18 @@ fun IdeaOutlinePane(
         }
     }
 
-    // Add subtask / nested child dialog
+    // Add subtask / nested child dialog (with optional skippable time, tags & priority)
     if (newChildForParentId != null) {
         val isRootChild = newChildForParentId == rootItem.id
+        fun resetNewChild() {
+            newChildForParentId = null
+            newChildTitle = ""
+            newChildTags = ""
+            newChildPriority = Priority.NONE
+            newChildDate = null
+        }
         AppAlertDialog(
-            onDismissRequest = {
-                newChildForParentId = null
-                newChildTitle = ""
-            },
+            onDismissRequest = { resetNewChild() },
             title = {
                 Text(
                     if (isRootChild) {
@@ -747,37 +870,163 @@ fun IdeaOutlinePane(
                 )
             },
             text = {
-                OutlinedTextField(
-                    value = newChildTitle,
-                    onValueChange = { newChildTitle = it },
-                    placeholder = { Text(tr("todo.subtask_placeholder", "输入子任务内容")) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+                    OutlinedTextField(
+                        value = newChildTitle,
+                        onValueChange = { newChildTitle = it },
+                        placeholder = { Text(tr("todo.subtask_placeholder", "输入子任务内容")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = newChildTags,
+                        onValueChange = { newChildTags = it },
+                        placeholder = { Text("标签（可选，逗号分隔）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                    ) {
+                        val dateSummary = newChildDate?.startAtMillis?.let { s ->
+                            val e = newChildDate?.endAtMillis
+                            if (e != null && e > s) {
+                                "${AppTimeFormatter.formatDateTime(s, use24Hour)} ~ ${AppTimeFormatter.formatDateTime(e, use24Hour)}"
+                            } else {
+                                AppTimeFormatter.formatDateTime(s, use24Hour)
+                            }
+                        } ?: "时间（可选）"
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (newChildDate?.startAtMillis != null) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    },
+                                )
+                                .clickable { showNewChildDatePicker = true }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DateRange,
+                                contentDescription = null,
+                                tint = if (newChildDate?.startAtMillis != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = dateSummary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (newChildDate?.startAtMillis != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (newChildPriority != Priority.NONE) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    },
+                                )
+                                .clickable {
+                                    newChildPriority = when (newChildPriority) {
+                                        Priority.NONE -> Priority.HIGH
+                                        Priority.HIGH -> Priority.MEDIUM
+                                        Priority.MEDIUM -> Priority.LOW
+                                        Priority.LOW -> Priority.NONE
+                                    }
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            PriorityFlagIcon(priority = newChildPriority, size = 14.dp)
+                            Text(
+                                text = when (newChildPriority) {
+                                    Priority.HIGH -> tr("quadrant.q1", "重要且紧急")
+                                    Priority.MEDIUM -> tr("quadrant.q2", "重要不紧急")
+                                    Priority.LOW -> tr("quadrant.q3", "紧急不重要")
+                                    Priority.NONE -> "优先级（可选）"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         val parent = newChildForParentId
-                        if (parent != null && newChildTitle.isNotBlank()) {
-                            onAddChild(parent, newChildTitle.trim())
+                        val trimmed = newChildTitle.trim()
+                        if (parent != null && trimmed.isNotEmpty()) {
+                            val parsedTags = newChildTags
+                                .split(",", "，", " ")
+                                .map { it.trim().removePrefix("#") }
+                                .filter { it.isNotBlank() }
+                                .distinct()
+                            val metaCallback = onAddChildWithMeta
+                            if (metaCallback != null) {
+                                metaCallback(
+                                    parent,
+                                    trimmed,
+                                    newChildPriority,
+                                    parsedTags,
+                                    newChildDate?.startAtMillis,
+                                    newChildDate?.endAtMillis,
+                                    newChildDate?.isRangeMode ?: false,
+                                    newChildDate?.reminderAtMillis,
+                                    newChildDate?.repeatRule ?: com.bh2xol.todo.core.model.RepeatRule.NONE,
+                                )
+                            } else {
+                                onAddChild(parent, trimmed)
+                            }
                         }
-                        newChildForParentId = null
-                        newChildTitle = ""
+                        resetNewChild()
                     },
                 ) {
                     Text(tr("action.confirm", "确定"))
                 }
             },
             dismissButton = {
-                TextButton(
-                    onClick = {
-                        newChildForParentId = null
-                        newChildTitle = ""
-                    },
-                ) {
+                TextButton(onClick = { resetNewChild() }) {
                     Text(tr("action.cancel", "取消"))
                 }
+            },
+        )
+    }
+
+    if (showNewChildDatePicker) {
+        DetailedDatePickerDialog(
+            initialStartMillis = newChildDate?.startAtMillis,
+            initialEndMillis = newChildDate?.endAtMillis,
+            initialRangeMode = newChildDate?.isRangeMode ?: false,
+            initialReminderMillis = newChildDate?.reminderAtMillis,
+            initialRepeat = newChildDate?.repeatRule ?: com.bh2xol.todo.core.model.RepeatRule.NONE,
+            firstDayOfWeek = firstDayOfWeek,
+            use24Hour = use24Hour,
+            onDismiss = { showNewChildDatePicker = false },
+            onConfirm = { res ->
+                newChildDate = res
+                showNewChildDatePicker = false
             },
         )
     }
