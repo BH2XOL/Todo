@@ -205,10 +205,22 @@ object CalendarProjection {
             if (eDate.isBefore(weekStart) || sDate.isAfter(weekEnd)) return@forEach
 
             var cur = maxDate(sDate, weekStart)
-            val last = minDate(eDate, weekEnd)
+            // If a cross-day task ends exactly at 00:00 on eDate, its previous day already reaches 24:00.
+            val effectiveEndDate = if (eDate.isAfter(sDate) && eZdt.toLocalTime().toMinuteOfDay() == 0) {
+                eDate.minusDays(1)
+            } else {
+                eDate
+            }
+            if (effectiveEndDate.isBefore(weekStart) || sDate.isAfter(weekEnd)) return@forEach
+
+            val last = minDate(effectiveEndDate, weekEnd)
             while (!cur.isAfter(last)) {
                 val startMin = if (cur == sDate) sZdt.toLocalTime().toMinuteOfDay() else 0
-                val endMinRaw = if (cur == eDate) eZdt.toLocalTime().toMinuteOfDay() else 24 * 60
+                val endMinRaw = if (cur == effectiveEndDate && eDate == effectiveEndDate) {
+                    eZdt.toLocalTime().toMinuteOfDay()
+                } else {
+                    24 * 60
+                }
                 val endMin = maxOf(startMin + 30, endMinRaw).coerceAtMost(24 * 60)
 
                 rawBlocks.add(
@@ -220,7 +232,7 @@ object CalendarProjection {
                         startMinuteOfDay = startMin,
                         endMinuteOfDay = endMin,
                         continuesFromPrevDay = cur.isAfter(sDate),
-                        continuesToNextDay = cur.isBefore(eDate),
+                        continuesToNextDay = cur.isBefore(effectiveEndDate),
                         parentTitle = parentTitle,
                     )
                 )

@@ -33,7 +33,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -120,6 +122,15 @@ fun CalendarScreen(
     firstDayOfWeek: DayOfWeek = DayOfWeek.MONDAY,
     use24Hour: Boolean = true,
     isCompactPhone: Boolean = false,
+    showLunarCalendar: Boolean = true,
+    showHolidayBadges: Boolean = true,
+    holidayBadges: Map<LocalDate, HolidayBadge> = emptyMap(),
+    hasCalendarPermission: Boolean = false,
+    onToggleLunarCalendar: (Boolean) -> Unit = {},
+    onToggleHolidayBadges: (Boolean) -> Unit = {},
+    onRequestCalendarPermission: () -> Unit = {},
+    onSyncSystemHolidays: () -> Unit = {},
+    onEnsureHolidayYear: (Int) -> Unit = {},
     onItemsChanged: () -> Unit,
     onOpenItem: (TodoItem) -> Unit,
     modifier: Modifier = Modifier,
@@ -152,6 +163,16 @@ fun CalendarScreen(
     var showPeriodPicker by remember { mutableStateOf(false) }
     var showQuickAdd by remember { mutableStateOf(false) }
     var inspectedItemId by remember { mutableStateOf<String?>(null) }
+    var dismissedHolidayBanner by remember { mutableStateOf(false) }
+
+    LaunchedEffect(mode, currentYear, currentMonth, currentWeekStart) {
+        val visibleYear = when (mode) {
+            CalendarMode.YEAR -> currentYear
+            CalendarMode.MONTH -> currentMonth.year
+            CalendarMode.WEEK -> currentWeekStart.year
+        }
+        onEnsureHolidayYear(visibleYear)
+    }
 
     LaunchedEffect(firstDayOfWeek) {
         val alignedAnchor = CalendarProjection.startOfWeek(today, firstDayOfWeek)
@@ -285,6 +306,10 @@ fun CalendarScreen(
                 mode = mode,
                 weekSubMode = weekSubMode,
                 isCompactPhone = compact,
+                showLunarCalendar = showLunarCalendar,
+                showHolidayBadges = showHolidayBadges,
+                hasCalendarPermission = hasCalendarPermission,
+                holidayBadgeCount = holidayBadges.size,
                 onPrev = {
                     when (mode) {
                         CalendarMode.YEAR -> jumpToYear(currentYear - 1)
@@ -316,8 +341,48 @@ fun CalendarScreen(
                     mode = it
                 },
                 onSelectWeekSubMode = { weekSubMode = it },
+                onToggleLunarCalendar = onToggleLunarCalendar,
+                onToggleHolidayBadges = onToggleHolidayBadges,
+                onRequestCalendarPermission = onRequestCalendarPermission,
+                onSyncSystemHolidays = onSyncSystemHolidays,
                 onQuickAddClick = { showQuickAdd = true },
             )
+
+            if (showHolidayBadges && !hasCalendarPermission && !dismissedHolidayBanner) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = AppSpacing.md, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                    ) {
+                        Text(
+                            text = tr("calendar.holiday_perm_hint", "授权读取系统日历以显示法定节假日（休/班），也可在右上角关闭"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onRequestCalendarPermission) {
+                            Text(tr("action.authorize", "授权"))
+                        }
+                        IconButton(
+                            onClick = { dismissedHolidayBanner = true },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = tr("action.close", "关闭"),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
 
             when (mode) {
                 CalendarMode.YEAR -> {
@@ -333,6 +398,8 @@ fun CalendarScreen(
                             allItems = allItems,
                             firstDayOfWeek = firstDayOfWeek,
                             isCompactPhone = compact,
+                            showHolidayBadges = showHolidayBadges,
+                            holidayBadges = holidayBadges,
                             onSelectMonth = { ym ->
                                 mode = CalendarMode.MONTH
                                 jumpToMonth(ym)
@@ -356,6 +423,9 @@ fun CalendarScreen(
                             firstDayOfWeek = firstDayOfWeek,
                             selectedMonthDay = selectedMonthDay,
                             zone = zone,
+                            showLunarCalendar = showLunarCalendar,
+                            showHolidayBadges = showHolidayBadges,
+                            holidayBadges = holidayBadges,
                             onSelectDay = { day ->
                                 selectedMonthDay = if (selectedMonthDay == day) null else day
                             },
@@ -380,6 +450,8 @@ fun CalendarScreen(
                                 isCompactPhone = compact,
                                 use24Hour = use24Hour,
                                 zone = zone,
+                                showHolidayBadges = showHolidayBadges,
+                                holidayBadges = holidayBadges,
                                 onInspectItem = { item -> inspectedItemId = item.id },
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -389,6 +461,8 @@ fun CalendarScreen(
                                 allItems = allItems,
                                 isCompactPhone = compact,
                                 zone = zone,
+                                showHolidayBadges = showHolidayBadges,
+                                holidayBadges = holidayBadges,
                                 onInspectItem = { item -> inspectedItemId = item.id },
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -465,12 +539,20 @@ private fun CalendarTopBar(
     mode: CalendarMode,
     weekSubMode: WeekSubMode,
     isCompactPhone: Boolean,
+    showLunarCalendar: Boolean,
+    showHolidayBadges: Boolean,
+    hasCalendarPermission: Boolean,
+    holidayBadgeCount: Int,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onToday: () -> Unit,
     onTitleClick: () -> Unit,
     onSelectMode: (CalendarMode) -> Unit,
     onSelectWeekSubMode: (WeekSubMode) -> Unit,
+    onToggleLunarCalendar: (Boolean) -> Unit,
+    onToggleHolidayBadges: (Boolean) -> Unit,
+    onRequestCalendarPermission: () -> Unit,
+    onSyncSystemHolidays: () -> Unit,
     onQuickAddClick: () -> Unit,
 ) {
     val todayLabel = tr("calendar.today", "今天")
@@ -546,7 +628,22 @@ private fun CalendarTopBar(
                         )
                     }
                 }
-                QuickAddCircleButton(onClick = onQuickAddClick)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                ) {
+                    CalendarDisplayOptionsButton(
+                        showLunarCalendar = showLunarCalendar,
+                        showHolidayBadges = showHolidayBadges,
+                        hasCalendarPermission = hasCalendarPermission,
+                        holidayBadgeCount = holidayBadgeCount,
+                        onToggleLunarCalendar = onToggleLunarCalendar,
+                        onToggleHolidayBadges = onToggleHolidayBadges,
+                        onRequestCalendarPermission = onRequestCalendarPermission,
+                        onSyncSystemHolidays = onSyncSystemHolidays,
+                    )
+                    QuickAddCircleButton(onClick = onQuickAddClick)
+                }
             }
         }
     } else {
@@ -603,8 +700,92 @@ private fun CalendarTopBar(
                     modes = modes,
                     onSelectMode = onSelectMode,
                 )
+                CalendarDisplayOptionsButton(
+                    showLunarCalendar = showLunarCalendar,
+                    showHolidayBadges = showHolidayBadges,
+                    hasCalendarPermission = hasCalendarPermission,
+                    holidayBadgeCount = holidayBadgeCount,
+                    onToggleLunarCalendar = onToggleLunarCalendar,
+                    onToggleHolidayBadges = onToggleHolidayBadges,
+                    onRequestCalendarPermission = onRequestCalendarPermission,
+                    onSyncSystemHolidays = onSyncSystemHolidays,
+                )
                 QuickAddCircleButton(onClick = onQuickAddClick)
             }
+        }
+    }
+}
+
+@Composable
+private fun CalendarDisplayOptionsButton(
+    showLunarCalendar: Boolean,
+    showHolidayBadges: Boolean,
+    hasCalendarPermission: Boolean,
+    holidayBadgeCount: Int,
+    onToggleLunarCalendar: (Boolean) -> Unit,
+    onToggleHolidayBadges: (Boolean) -> Unit,
+    onRequestCalendarPermission: () -> Unit,
+    onSyncSystemHolidays: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box {
+        Surface(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .clickable { expanded = true },
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = tr("calendar.display_options", "日历显示设置"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        AppDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(tr("calendar.opt_lunar", "显示农历与节气")) },
+                trailingIcon = if (showLunarCalendar) {
+                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                } else {
+                    null
+                },
+                onClick = { onToggleLunarCalendar(!showLunarCalendar) },
+            )
+            DropdownMenuItem(
+                text = { Text(tr("calendar.opt_holidays", "显示法定节假日（休/班）")) },
+                trailingIcon = if (showHolidayBadges) {
+                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                } else {
+                    null
+                },
+                onClick = { onToggleHolidayBadges(!showHolidayBadges) },
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = if (!hasCalendarPermission) {
+                            tr("calendar.opt_auth_holiday", "授权读取系统日历节假日")
+                        } else {
+                            tr("calendar.opt_sync_holiday", "刷新系统节假日（已加载 $holidayBadgeCount 天）")
+                        },
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    if (hasCalendarPermission) onSyncSystemHolidays() else onRequestCalendarPermission()
+                },
+            )
         }
     }
 }
@@ -1096,6 +1277,8 @@ private fun YearBusyView(
     allItems: List<TodoItem>,
     firstDayOfWeek: DayOfWeek,
     isCompactPhone: Boolean,
+    showHolidayBadges: Boolean,
+    holidayBadges: Map<LocalDate, HolidayBadge>,
     onSelectMonth: (YearMonth) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1176,6 +1359,8 @@ private fun YearBusyView(
                             busyDates = busyDates,
                             today = today,
                             firstDayOfWeek = firstDayOfWeek,
+                            showHolidayBadges = showHolidayBadges,
+                            holidayBadges = holidayBadges,
                         )
                     }
                 }
@@ -1190,6 +1375,8 @@ private fun MiniYearMonthGrid(
     busyDates: Set<LocalDate>,
     today: LocalDate,
     firstDayOfWeek: DayOfWeek,
+    showHolidayBadges: Boolean,
+    holidayBadges: Map<LocalDate, HolidayBadge>,
 ) {
     val first = ym.atDay(1)
     val shift = (first.dayOfWeek.value - firstDayOfWeek.value + 7) % 7
@@ -1235,7 +1422,11 @@ private fun MiniYearMonthGrid(
                             val date = ym.atDay(d)
                             val isBusy = date in busyDates
                             val isToday = date == today
-                            val badge = remember(date) { ChineseCalendarHelper.getDayInfo(date).holidayBadge }
+                            val badge = if (showHolidayBadges) {
+                                holidayBadges[date] ?: HolidayBadge.NONE
+                            } else {
+                                HolidayBadge.NONE
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(20.dp)
@@ -1299,6 +1490,9 @@ private fun MonthParentBarsView(
     firstDayOfWeek: DayOfWeek,
     selectedMonthDay: LocalDate?,
     zone: ZoneId,
+    showLunarCalendar: Boolean,
+    showHolidayBadges: Boolean,
+    holidayBadges: Map<LocalDate, HolidayBadge>,
     onSelectDay: (LocalDate) -> Unit,
     onInspectItem: (TodoItem) -> Unit,
     modifier: Modifier = Modifier,
@@ -1412,12 +1606,19 @@ private fun MonthParentBarsView(
                                 weekCells.forEach { d ->
                                     val isToday = d == today
                                     val isSelected = d != null && d == selectedMonthDay
-                                    val chineseInfo = remember(d) { d?.let { ChineseCalendarHelper.getDayInfo(it) } }
+                                    val chineseInfo = remember(d, showLunarCalendar) {
+                                        if (d != null && showLunarCalendar) ChineseCalendarHelper.getDayInfo(d) else null
+                                    }
+                                    val holidayBadge = if (d != null && showHolidayBadges) {
+                                        holidayBadges[d] ?: HolidayBadge.NONE
+                                    } else {
+                                        HolidayBadge.NONE
+                                    }
                                     Box(
                                         modifier = Modifier.weight(1f),
                                         contentAlignment = Alignment.TopCenter,
                                     ) {
-                                        if (d != null && chineseInfo != null) {
+                                        if (d != null) {
                                             Column(
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                                 verticalArrangement = Arrangement.spacedBy(1.dp),
@@ -1461,25 +1662,27 @@ private fun MonthParentBarsView(
                                                         },
                                                     )
                                                 }
-                                                Text(
-                                                    text = chineseInfo.shortLabel,
-                                                    fontSize = 9.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Clip,
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        lineHeight = 10.sp,
-                                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                                    ),
-                                                    color = when {
-                                                        chineseInfo.isSpecialLabel -> MaterialTheme.colorScheme.primary
-                                                        chineseInfo.lunarDay == 1 -> MaterialTheme.colorScheme.onSurface
-                                                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
-                                                    },
-                                                )
+                                                if (chineseInfo != null) {
+                                                    Text(
+                                                        text = chineseInfo.shortLabel,
+                                                        fontSize = 9.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Clip,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            lineHeight = 10.sp,
+                                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                        ),
+                                                        color = when {
+                                                            chineseInfo.isSpecialLabel -> MaterialTheme.colorScheme.primary
+                                                            chineseInfo.lunarDay == 1 -> MaterialTheme.colorScheme.onSurface
+                                                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                                                        },
+                                                    )
+                                                }
                                             }
 
-                                            if (chineseInfo.holidayBadge != HolidayBadge.NONE) {
-                                                val isRest = chineseInfo.holidayBadge == HolidayBadge.REST
+                                            if (holidayBadge != HolidayBadge.NONE) {
+                                                val isRest = holidayBadge == HolidayBadge.REST
                                                 val badgeBg = if (isRest) HOLIDAY_REST_COLOR else HOLIDAY_WORK_COLOR
                                                 Box(
                                                     modifier = Modifier
@@ -1745,6 +1948,8 @@ private fun WeekDaysHeaderRow(
     dayColumnWidth: Dp,
     horizontalScrollState: androidx.compose.foundation.ScrollState,
     surfaceColor: Color,
+    showHolidayBadges: Boolean,
+    holidayBadges: Map<LocalDate, HolidayBadge>,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -1769,7 +1974,11 @@ private fun WeekDaysHeaderRow(
                     Spacer(modifier = Modifier.width(0.5.dp))
                 }
                 val isToday = d == today
-                val chineseInfo = remember(d) { ChineseCalendarHelper.getDayInfo(d) }
+                val holidayBadge = if (showHolidayBadges) {
+                    holidayBadges[d] ?: HolidayBadge.NONE
+                } else {
+                    HolidayBadge.NONE
+                }
                 Box(
                     modifier = if (isCompactPhone) {
                         Modifier.width(dayColumnWidth)
@@ -1817,8 +2026,8 @@ private fun WeekDaysHeaderRow(
                         }
                     }
 
-                    if (chineseInfo.holidayBadge != HolidayBadge.NONE) {
-                        val isRest = chineseInfo.holidayBadge == HolidayBadge.REST
+                    if (holidayBadge != HolidayBadge.NONE) {
+                        val isRest = holidayBadge == HolidayBadge.REST
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -1848,9 +2057,9 @@ private fun WeekDaysHeaderRow(
 }
 
 /**
- * Week Schedule (Plan A):
- * - Top continuous strip: ALL cross-day tasks (unsplit) + untimed subtasks aligned to parent range.
- * - Bottom 24h grid: ONLY single-day timed tasks with drag & vertical edge resize.
+ * Week Schedule (vertical 24h timetable):
+ * Renders all timed tasks (single-day and cross-day segments) vertically by day column.
+ * Untimed subtasks are shown in the Week Tasks swimlane view.
  */
 @Composable
 private fun WeekScheduleView(
@@ -1859,11 +2068,13 @@ private fun WeekScheduleView(
     isCompactPhone: Boolean,
     use24Hour: Boolean,
     zone: ZoneId,
+    showHolidayBadges: Boolean,
+    holidayBadges: Map<LocalDate, HolidayBadge>,
     onInspectItem: (TodoItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val schedule = remember(weekStart, allItems, zone) {
-        CalendarProjection.buildWeekSchedule(weekStart, allItems, zone)
+    val blocks = remember(weekStart, allItems, zone) {
+        CalendarProjection.childBlocksForWeek(weekStart, allItems, zone)
     }
     val days = remember(weekStart) { (0 until 7).map { weekStart.plusDays(it.toLong()) } }
     val today = remember { LocalDate.now() }
@@ -1911,10 +2122,6 @@ private fun WeekScheduleView(
         }
     }
 
-    val stripLaneCount = schedule.stripEntries.maxOfOrNull { it.laneCount } ?: 0
-    val stripLaneHeight = 22.dp
-    val stripLaneGap = 3.dp
-
     Surface(
         modifier = modifier
             .fillMaxSize()
@@ -1931,117 +2138,13 @@ private fun WeekScheduleView(
                 dayColumnWidth = dayColumnWidth,
                 horizontalScrollState = horizontalScrollState,
                 surfaceColor = surfaceColor,
+                showHolidayBadges = showHolidayBadges,
+                holidayBadges = holidayBadges,
             )
-
-            // Top continuous strip for cross-day spans & untimed subtasks aligned to parent
-            if (schedule.stripEntries.isNotEmpty()) {
-                HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
-                val stripHeight = stripLaneHeight * stripLaneCount + stripLaneGap * (stripLaneCount - 1).coerceAtLeast(0)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.5f))
-                        .padding(vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(timeAxisWidth)
-                            .padding(end = 6.dp),
-                        contentAlignment = Alignment.CenterEnd,
-                    ) {
-                        Text(
-                            text = tr("calendar.all_day", "跨天"),
-                            fontSize = 9.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            maxLines = 1,
-                        )
-                    }
-
-                    BoxWithConstraints(
-                        modifier = if (isCompactPhone) {
-                            Modifier
-                                .weight(1f)
-                                .horizontalScroll(horizontalScrollState, enabled = !scrollLocked)
-                                .width(dayColumnWidth * 7)
-                                .height(stripHeight)
-                        } else {
-                            Modifier
-                                .weight(1f)
-                                .height(stripHeight)
-                        },
-                    ) {
-                        val stripColWidth = if (isCompactPhone) dayColumnWidth else maxWidth / 7f
-                        val stripColWidthPx = with(density) { stripColWidth.toPx() }.coerceAtLeast(1f)
-
-                        schedule.stripEntries.forEach { entry ->
-                            val startCol = ChronoUnit.DAYS.between(weekStart, entry.startDate).toInt().coerceIn(0, 6)
-                            val endCol = ChronoUnit.DAYS.between(weekStart, entry.endDate).toInt().coerceIn(startCol, 6)
-                            val spanCols = endCol - startCol + 1
-                            val xOffset = stripColWidth * startCol
-                            val yOffset = (stripLaneHeight + stripLaneGap) * entry.laneIndex
-                            val accent = accessibleAccentColor(entry.rootColorHex)
-
-                            DraggableHorizontalTaskBar(
-                                item = entry.item,
-                                accent = accent,
-                                leftConnected = entry.continuesFromPrevWeek,
-                                rightConnected = entry.continuesToNextWeek,
-                                dayColWidthPx = stripColWidthPx,
-                                zone = zone,
-                                height = stripLaneHeight,
-                                isDashed = entry.isUntimed,
-                                allowDrag = !entry.isUntimed,
-                                allowResize = !entry.isUntimed,
-                                onInspect = { onInspectItem(entry.item) },
-                                ghostSubtitle = entry.parentTitle,
-                                modifier = Modifier
-                                    .offset(x = xOffset, y = yOffset)
-                                    .width(stripColWidth * spanCols),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                ) {
-                                    if (!entry.parentTitle.isNullOrBlank()) {
-                                        Text(
-                                            text = entry.parentTitle,
-                                            fontSize = 9.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(0.45f, fill = false),
-                                        )
-                                        Text(
-                                            text = "·",
-                                            fontSize = 9.sp,
-                                            color = accent.copy(alpha = 0.8f),
-                                        )
-                                    }
-                                    Text(
-                                        text = entry.item.title,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textDecoration = if (entry.item.status == TaskStatus.COMPLETED) {
-                                            TextDecoration.LineThrough
-                                        } else {
-                                            TextDecoration.None
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
 
             HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
 
-            // Bottom 24h vertical grid for single-day timed tasks
+            // 24h vertical grid for single-day and cross-day timed tasks
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -2146,8 +2249,8 @@ private fun WeekScheduleView(
                         }
                     }
 
-                    // Single-day timed task blocks
-                    schedule.timedBlocks.forEach { block ->
+                    // Timed task blocks (vertical per day; cross-day blocks connect top/bottom across days)
+                    blocks.forEach { block ->
                         val dayIdx = ChronoUnit.DAYS.between(weekStart, block.date).toInt().coerceIn(0, 6)
                         val laneCount = block.columnCount.coerceAtLeast(1)
                         val laneIndex = block.columnIndex.coerceIn(0, laneCount - 1)
@@ -2192,18 +2295,21 @@ private fun DraggableTimedBlock(
     val controller = LocalCalendarDragController.current
     val faded = controller?.isFaded(block.childItem.id) == true
     val accent = accessibleAccentColor(block.colorHex)
-    val shape = RoundedCornerShape(6.dp)
+    val shape = RoundedCornerShape(
+        topStart = if (block.continuesFromPrevDay) 0.dp else 6.dp,
+        topEnd = if (block.continuesFromPrevDay) 0.dp else 6.dp,
+        bottomStart = if (block.continuesToNextDay) 0.dp else 6.dp,
+        bottomEnd = if (block.continuesToNextDay) 0.dp else 6.dp,
+    )
     val showTwoLines = heightDp >= 36.dp && widthDp >= 52.dp && !block.parentTitle.isNullOrBlank()
-    val maxExtendUpPx = -(block.startMinuteOfDay / 60f) * hourHeightPx
-    val maxExtendDownPx = ((23 * 60 + 59 - block.endMinuteOfDay).coerceAtLeast(0) / 60f) * hourHeightPx
 
     val dragModifier = rememberCalendarDragModifier(
         spec = CalendarDragSpec(
             item = block.childItem,
             axis = CalendarDragAxis.TIMED,
             allowMove = block.childItem.startAtMillis != null,
-            allowResizeStart = block.childItem.startAtMillis != null,
-            allowResizeEnd = block.childItem.startAtMillis != null,
+            allowResizeStart = block.childItem.startAtMillis != null && !block.continuesFromPrevDay,
+            allowResizeEnd = block.childItem.startAtMillis != null && !block.continuesToNextDay,
             colWidthPx = dayColWidthPx,
             rowHeightPx = hourHeightPx,
             minExtentPx = hourHeightPx * CalendarDragMath.MIN_TIMED_DURATION_MINUTES / 60f,
@@ -2211,8 +2317,6 @@ private fun DraggableTimedBlock(
             title = block.childItem.title,
             subtitle = block.parentTitle,
             zone = zone,
-            minDeltaY = maxExtendUpPx,
-            maxDeltaY = maxExtendDownPx,
             clipRectProvider = clipRectProvider,
         ),
         edgeHotZone = TIMED_EDGE_HOT_ZONE,
@@ -2225,7 +2329,12 @@ private fun DraggableTimedBlock(
             .width(widthDp)
             .height(heightDp)
             .then(dragModifier)
-            .padding(horizontal = 1.5.dp, vertical = 1.dp)
+            .padding(
+                start = 1.5.dp,
+                end = 1.5.dp,
+                top = if (block.continuesFromPrevDay) 0.dp else 1.dp,
+                bottom = if (block.continuesToNextDay) 0.dp else 1.dp,
+            )
             .graphicsLayer { alpha = if (faded) 0.3f else 1f }
             .clip(shape)
             .background(accent.copy(alpha = 0.16f))
@@ -2278,16 +2387,18 @@ private fun DraggableTimedBlock(
             }
         }
 
-        // Visible bottom grip hinting the resize hot zone
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 2.dp)
-                .width(14.dp)
-                .height(2.5.dp)
-                .clip(CircleShape)
-                .background(accent.copy(alpha = 0.45f)),
-        )
+        // Visible bottom grip hinting the resize hot zone (only on the final segment)
+        if (!block.continuesToNextDay) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 2.dp)
+                    .width(14.dp)
+                    .height(2.5.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.45f)),
+            )
+        }
     }
 }
 
@@ -2303,6 +2414,8 @@ private fun WeekTasksSwimlaneView(
     allItems: List<TodoItem>,
     isCompactPhone: Boolean,
     zone: ZoneId,
+    showHolidayBadges: Boolean,
+    holidayBadges: Map<LocalDate, HolidayBadge>,
     onInspectItem: (TodoItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2339,6 +2452,8 @@ private fun WeekTasksSwimlaneView(
                 dayColumnWidth = dayColumnWidth,
                 horizontalScrollState = horizontalScrollState,
                 surfaceColor = surfaceColor,
+                showHolidayBadges = showHolidayBadges,
+                holidayBadges = holidayBadges,
             )
 
             HorizontalDivider(thickness = 0.5.dp, color = dividerColor)

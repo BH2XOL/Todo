@@ -128,7 +128,7 @@ class CalendarDragMathTest {
     }
 
     @Test
-    fun `timed resize end and move clamp within 23_59 of target day`() {
+    fun `timed resize end and move crossing 24_00 spill naturally into next day`() {
         val item = sampleItem(
             start = millis(2026, 4, 10, 22, 30),
             end = millis(2026, 4, 10, 23, 30),
@@ -142,17 +142,17 @@ class CalendarDragMathTest {
             nowMillis = 1000L,
         )
         assertEquals(millis(2026, 4, 10, 22, 30), extended.startAtMillis)
-        assertEquals(millis(2026, 4, 10, 23, 59), extended.endAtMillis)
+        assertEquals(millis(2026, 4, 11, 1, 0), extended.endAtMillis)
 
         val shiftedDown = CalendarDragMath.resolve(
             item = item,
             axis = CalendarDragAxis.TIMED,
             mode = CalendarDragMode.MOVE,
-            snap = CalendarDragSnap(deltaDays = 1, deltaMinutes = 120),
+            snap = CalendarDragSnap(deltaDays = 0, deltaMinutes = 120),
             zone = zone,
             nowMillis = 1000L,
         )
-        assertEquals(millis(2026, 4, 11, 22, 59), shiftedDown.startAtMillis)
-        assertEquals(millis(2026, 4, 11, 23, 59), shiftedDown.endAtMillis)
+        assertEquals(millis(2026, 4, 11, 0, 30), shiftedDown.startAtMillis)
+        assertEquals(millis(2026, 4, 11, 1, 30), shiftedDown.endAtMillis)
     }
 }

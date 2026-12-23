@@ -217,6 +217,10 @@ fun SettingsScreen(
     onExportLanguageTemplate: () -> Unit,
     onStatusMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    hasCalendarPermission: Boolean = false,
+    holidayBadgeCount: Int = 0,
+    onRequestCalendarPermission: () -> Unit = {},
+    onSyncSystemHolidays: () -> Unit = {},
 ) {
     var selectedCategory by rememberSaveable { mutableStateOf(SettingsCategory.GENERAL) }
     var phoneCategory by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
@@ -286,6 +290,10 @@ fun SettingsScreen(
                     onRequestImportBackupJson = { showImportBackupConfirm = true },
                     onExportLanguageTemplate = onExportLanguageTemplate,
                     onStatusMessage = onStatusMessage,
+                    hasCalendarPermission = hasCalendarPermission,
+                    holidayBadgeCount = holidayBadgeCount,
+                    onRequestCalendarPermission = onRequestCalendarPermission,
+                    onSyncSystemHolidays = onSyncSystemHolidays,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -330,6 +338,10 @@ fun SettingsScreen(
                     onRequestImportBackupJson = { showImportBackupConfirm = true },
                     onExportLanguageTemplate = onExportLanguageTemplate,
                     onStatusMessage = onStatusMessage,
+                    hasCalendarPermission = hasCalendarPermission,
+                    holidayBadgeCount = holidayBadgeCount,
+                    onRequestCalendarPermission = onRequestCalendarPermission,
+                    onSyncSystemHolidays = onSyncSystemHolidays,
                     modifier = Modifier
                         .widthIn(max = 640.dp)
                         .fillMaxSize(),
@@ -571,6 +583,10 @@ private fun SettingsDetailPane(
     onExportLanguageTemplate: () -> Unit,
     onStatusMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    hasCalendarPermission: Boolean = false,
+    holidayBadgeCount: Int = 0,
+    onRequestCalendarPermission: () -> Unit = {},
+    onSyncSystemHolidays: () -> Unit = {},
 ) {
     val pagePadding = if (isCompactPhone) AppSpacing.pagePadPhone else AppSpacing.pagePadPad
 
@@ -630,6 +646,16 @@ private fun SettingsDetailPane(
                     DateTimePreferencesSection(
                         settings = settings,
                         onUpdateSettings = onUpdateSettings,
+                    )
+                }
+                item {
+                    CalendarDisplayPreferencesSection(
+                        settings = settings,
+                        hasCalendarPermission = hasCalendarPermission,
+                        holidayBadgeCount = holidayBadgeCount,
+                        onUpdateSettings = onUpdateSettings,
+                        onRequestCalendarPermission = onRequestCalendarPermission,
+                        onSyncSystemHolidays = onSyncSystemHolidays,
                     )
                 }
                 item {
@@ -1300,6 +1326,69 @@ private fun SearchableTimeZonePicker(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CalendarDisplayPreferencesSection(
+    settings: AppSettings,
+    hasCalendarPermission: Boolean,
+    holidayBadgeCount: Int,
+    onUpdateSettings: (AppSettings) -> Unit,
+    onRequestCalendarPermission: () -> Unit,
+    onSyncSystemHolidays: () -> Unit,
+) {
+    AppSectionCard(title = tr("settings.calendar_display_title", "日历显示与法定节假日")) {
+        AppSettingRow(
+            title = tr("settings.show_lunar", "显示农历、节气与传统节日"),
+            subtitle = tr("settings.show_lunar_desc", "关闭后月视图仅显示公历日期，适合外文使用习惯"),
+            trailing = {
+                Switch(
+                    checked = settings.showLunarCalendar,
+                    onCheckedChange = { onUpdateSettings(settings.copy(showLunarCalendar = it)) },
+                )
+            },
+            showDivider = true,
+        )
+        AppSettingRow(
+            title = tr("settings.show_holidays", "显示法定节假日（休/班）"),
+            subtitle = tr("settings.show_holidays_desc", "从系统日历动态抓取节假日与调休安排，不再硬编码"),
+            trailing = {
+                Switch(
+                    checked = settings.showHolidayBadges,
+                    onCheckedChange = { onUpdateSettings(settings.copy(showHolidayBadges = it)) },
+                )
+            },
+            showDivider = true,
+        )
+        AppSettingRow(
+            title = tr("settings.system_holiday_source", "系统日历节假日数据源"),
+            subtitle = when {
+                !hasCalendarPermission -> tr(
+                    "settings.system_holiday_need_perm",
+                    "未授予日历读取权限，点击授权并抓取系统节假日",
+                )
+                holidayBadgeCount > 0 -> tr(
+                    "settings.system_holiday_loaded",
+                    "已授权 · 已从系统日历读取 $holidayBadgeCount 条休/班标记（点击重新抓取）",
+                )
+                else -> tr(
+                    "settings.system_holiday_empty",
+                    "已授权 · 暂未检测到休/班事件（可在系统日历开启节假日订阅后点击重抓）",
+                )
+            },
+            trailing = {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            },
+            onClick = {
+                if (hasCalendarPermission) onSyncSystemHolidays() else onRequestCalendarPermission()
+            },
+        )
     }
 }
 

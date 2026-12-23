@@ -104,57 +104,7 @@ object ChineseCalendarHelper {
         9.098, 24.218, 8.218, 23.08, 7.9, 22.6,
     )
 
-    // Official China statutory rest days & makeup workdays for 2025–2027
-    private val STATUTORY_REST_DAYS: Set<LocalDate> = buildSet {
-        // 2025
-        add(LocalDate.of(2025, 1, 1))
-        for (d in 28..31) add(LocalDate.of(2025, 1, d))
-        for (d in 1..4) add(LocalDate.of(2025, 2, d))
-        for (d in 4..6) add(LocalDate.of(2025, 4, d))
-        for (d in 1..5) add(LocalDate.of(2025, 5, d))
-        add(LocalDate.of(2025, 5, 31))
-        for (d in 1..2) add(LocalDate.of(2025, 6, d))
-        for (d in 1..8) add(LocalDate.of(2025, 10, d))
-        // 2026
-        for (d in 1..3) add(LocalDate.of(2026, 1, d))
-        for (d in 15..23) add(LocalDate.of(2026, 2, d))
-        for (d in 4..6) add(LocalDate.of(2026, 4, d))
-        for (d in 1..5) add(LocalDate.of(2026, 5, d))
-        for (d in 19..21) add(LocalDate.of(2026, 6, d))
-        for (d in 25..27) add(LocalDate.of(2026, 9, d))
-        for (d in 1..7) add(LocalDate.of(2026, 10, d))
-        // 2027
-        for (d in 1..3) add(LocalDate.of(2027, 1, d))   // 元旦
-        for (d in 5..13) add(LocalDate.of(2027, 2, d))  // 春节（含除夕）
-        for (d in 3..5) add(LocalDate.of(2027, 4, d))   // 清明
-        for (d in 1..5) add(LocalDate.of(2027, 5, d))   // 劳动节
-        add(LocalDate.of(2027, 6, 9))                   // 端午
-        add(LocalDate.of(2027, 9, 15))                  // 中秋
-        for (d in 1..7) add(LocalDate.of(2027, 10, d))  // 国庆
-    }
-
-    private val STATUTORY_WORK_DAYS: Set<LocalDate> = setOf(
-        // 2025
-        LocalDate.of(2025, 1, 26),
-        LocalDate.of(2025, 2, 8),
-        LocalDate.of(2025, 4, 27),
-        LocalDate.of(2025, 9, 28),
-        LocalDate.of(2025, 10, 11),
-        // 2026
-        LocalDate.of(2026, 1, 4),
-        LocalDate.of(2026, 2, 14),
-        LocalDate.of(2026, 2, 28),
-        LocalDate.of(2026, 5, 9),
-        LocalDate.of(2026, 9, 20),
-        LocalDate.of(2026, 10, 10),
-        // 2027
-        LocalDate.of(2027, 1, 31), // 春节调休
-        LocalDate.of(2027, 2, 14), // 春节调休
-        LocalDate.of(2027, 5, 8),  // 劳动节调休
-        LocalDate.of(2027, 9, 26), // 国庆调休
-        LocalDate.of(2027, 10, 9), // 国庆调休
-    )
-
+    // Statutory holiday/workday badges are fetched dynamically from the system calendar (no hardcoded years).
     private val SOLAR_FESTIVALS: Map<Pair<Int, Int>, String> = mapOf(
         (1 to 1) to "元旦",
         (2 to 14) to "情人节",
@@ -175,7 +125,10 @@ object ChineseCalendarHelper {
         (12 to 8) to "腊八",
     )
 
-    fun getDayInfo(date: LocalDate): ChineseDayInfo {
+    fun getDayInfo(
+        date: LocalDate,
+        holidayOverrides: Map<LocalDate, HolidayBadge> = emptyMap(),
+    ): ChineseDayInfo {
         val (lYear, lMonth, lDay, isLeap) = solarToLunar(date)
         val monthPrefix = if (isLeap) "闰" else ""
         val monthName = monthPrefix + LUNAR_MONTH_NAMES[(lMonth - 1).coerceIn(0, 11)]
@@ -191,11 +144,7 @@ object ChineseCalendarHelper {
         val solarFest = SOLAR_FESTIVALS[date.monthValue to date.dayOfMonth]
         val festival = lunarFest ?: solarFest ?: if (term == "清明") "清明" else null
 
-        val badge = when {
-            date in STATUTORY_REST_DAYS -> HolidayBadge.REST
-            date in STATUTORY_WORK_DAYS -> HolidayBadge.WORK
-            else -> HolidayBadge.NONE
-        }
+        val badge = holidayOverrides[date] ?: HolidayBadge.NONE
 
         return ChineseDayInfo(
             lunarMonth = lMonth,

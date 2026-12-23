@@ -354,7 +354,11 @@ internal class CalendarDragController(private val scope: CoroutineScope) {
                 }
                 CalendarDragAxis.TIMED -> {
                     val tf = if (use24Hour) TIME_24 else TIME_12
-                    "${DATE_FMT.format(start)}  ${tf.format(start)} – ${tf.format(end)}"
+                    if (start.toLocalDate() == end.toLocalDate()) {
+                        "${DATE_FMT.format(start)}  ${tf.format(start)} – ${tf.format(end)}"
+                    } else {
+                        "${DATE_FMT.format(start)} ${tf.format(start)} – ${DATE_FMT.format(end)} ${tf.format(end)}"
+                    }
                 }
             }
         }

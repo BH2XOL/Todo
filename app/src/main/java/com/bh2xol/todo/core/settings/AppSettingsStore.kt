@@ -49,6 +49,8 @@ data class AppSettings(
     val customZoneId: String = ZoneId.systemDefault().id,
     val enableLocalReminders: Boolean = true,
     val requireBiometricLock: Boolean = false,
+    val showLunarCalendar: Boolean = true,
+    val showHolidayBadges: Boolean = true,
 )
 
 class AppSettingsStore(context: Context) {
@@ -83,6 +85,8 @@ class AppSettingsStore(context: Context) {
             customZoneId = prefs.getString("custom_zone_id", ZoneId.systemDefault().id) ?: ZoneId.systemDefault().id,
             enableLocalReminders = prefs.getBoolean("enable_local_reminders", true),
             requireBiometricLock = prefs.getBoolean("biometric_lock", false),
+            showLunarCalendar = prefs.getBoolean("show_lunar_calendar", true),
+            showHolidayBadges = prefs.getBoolean("show_holiday_badges", true),
         )
     }
 
@@ -104,6 +108,8 @@ class AppSettingsStore(context: Context) {
             .putString("custom_zone_id", s.customZoneId)
             .putBoolean("enable_local_reminders", s.enableLocalReminders)
             .putBoolean("biometric_lock", s.requireBiometricLock)
+            .putBoolean("show_lunar_calendar", s.showLunarCalendar)
+            .putBoolean("show_holiday_badges", s.showHolidayBadges)
             .apply()
     }
 }
