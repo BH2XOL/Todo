@@ -26,18 +26,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.EventNote
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,6 +66,7 @@ import com.bh2xol.todo.core.i18n.tr
 import com.bh2xol.todo.core.model.TaskStatus
 import com.bh2xol.todo.core.model.TodoItem
 import com.bh2xol.todo.core.theme.accessibleAccentColor
+import com.bh2xol.todo.core.ui.AppDropdownMenu
 import com.bh2xol.todo.core.ui.AppEmptyState
 import com.bh2xol.todo.core.ui.AppSoftBadge
 import com.bh2xol.todo.core.ui.AppSpacing
@@ -284,7 +285,6 @@ private fun CalendarTopBar(
                 mode = mode,
                 modes = modes,
                 onSelectMode = onSelectMode,
-                modifier = Modifier.fillMaxWidth(),
             )
         }
     } else {
@@ -345,27 +345,74 @@ private fun CalendarModeSelector(
     onSelectMode: (CalendarMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-    SingleChoiceSegmentedButtonRow(modifier = modifier) {
-        modes.forEachIndexed { idx, (m, label) ->
-            SegmentedButton(
-                selected = mode == m,
-                onClick = { onSelectMode(m) },
-                shape = SegmentedButtonDefaults.itemShape(idx, modes.size),
-                icon = {},
-                colors = SegmentedButtonDefaults.colors(
-                    activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    inactiveContainerColor = cardSurfaceColor(),
-                    inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    activeBorderColor = borderColor,
-                    inactiveBorderColor = borderColor,
-                ),
+    var expanded by remember { mutableStateOf(false) }
+    val activeLabel = modes.firstOrNull { it.first == mode }?.second ?: tr("calendar.month", "月")
+
+    Box(modifier = modifier) {
+        Surface(
+            onClick = { expanded = true },
+            shape = CircleShape,
+            color = cardSurfaceColor(),
+            border = androidx.compose.foundation.BorderStroke(
+                0.8.dp,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+            ),
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = label,
+                    text = activeLabel,
                     style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
+                )
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        AppDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            modes.forEach { (m, label) ->
+                val isSelected = m == mode
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = label,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                    },
+                    trailingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectMode(m)
+                    },
                 )
             }
         }
@@ -674,43 +721,91 @@ private fun MonthParentBarsView(
                                 weekCells.forEach { d ->
                                     val isToday = d == today
                                     val isSelected = d != null && d == selectedMonthDay
+                                    val chineseInfo = remember(d) { d?.let { ChineseCalendarHelper.getDayInfo(it) } }
                                     Box(
                                         modifier = Modifier.weight(1f),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        if (d != null) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(22.dp)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        when {
-                                                            isToday -> MaterialTheme.colorScheme.primary
-                                                            isSelected -> MaterialTheme.colorScheme.primaryContainer
-                                                            else -> Color.Transparent
-                                                        }
-                                                    )
-                                                    .then(
-                                                        if (isSelected && !isToday) {
-                                                            Modifier.border(
-                                                                1.dp,
-                                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                                                                CircleShape,
-                                                            )
-                                                        } else {
-                                                            Modifier
-                                                        }
-                                                    ),
-                                                contentAlignment = Alignment.Center,
+                                        if (d != null && chineseInfo != null) {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(1.dp),
                                             ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(22.dp)
+                                                            .clip(CircleShape)
+                                                            .background(
+                                                                when {
+                                                                    isToday -> MaterialTheme.colorScheme.primary
+                                                                    isSelected -> MaterialTheme.colorScheme.primaryContainer
+                                                                    else -> Color.Transparent
+                                                                }
+                                                            )
+                                                            .then(
+                                                                if (isSelected && !isToday) {
+                                                                    Modifier.border(
+                                                                        1.dp,
+                                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                                                                        CircleShape,
+                                                                    )
+                                                                } else {
+                                                                    Modifier
+                                                                }
+                                                            ),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Text(
+                                                            text = d.dayOfMonth.toString(),
+                                                            fontSize = 11.sp,
+                                                            fontWeight = if (isToday || isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                            ),
+                                                            color = when {
+                                                                isToday -> MaterialTheme.colorScheme.onPrimary
+                                                                isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                                else -> MaterialTheme.colorScheme.onSurface
+                                                            },
+                                                        )
+                                                    }
+                                                    if (chineseInfo.holidayBadge != HolidayBadge.NONE) {
+                                                        val isRest = chineseInfo.holidayBadge == HolidayBadge.REST
+                                                        val badgeBg = if (isRest) Color(0xFFDC2626) else Color(0xFF64748B)
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopEnd)
+                                                                .offset(x = 12.dp, y = (-2).dp)
+                                                                .size(13.dp)
+                                                                .clip(CircleShape)
+                                                                .background(badgeBg),
+                                                            contentAlignment = Alignment.Center,
+                                                        ) {
+                                                            Text(
+                                                                text = if (isRest) "休" else "班",
+                                                                fontSize = 8.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                                ),
+                                                                color = Color.White,
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                                 Text(
-                                                    text = d.dayOfMonth.toString(),
-                                                    fontSize = 11.sp,
-                                                    fontWeight = if (isToday || isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    text = chineseInfo.shortLabel,
+                                                    fontSize = 9.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Clip,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                    ),
                                                     color = when {
-                                                        isToday -> MaterialTheme.colorScheme.onPrimary
-                                                        isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-                                                        else -> MaterialTheme.colorScheme.onSurface
+                                                        chineseInfo.isSpecialLabel -> MaterialTheme.colorScheme.primary
+                                                        chineseInfo.lunarDay == 1 -> MaterialTheme.colorScheme.onSurface
+                                                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
                                                     },
                                                 )
                                             }
@@ -1139,6 +1234,24 @@ private fun DayScheduleSheetContent(
                 if (isToday) {
                     AppSoftBadge(text = tr("calendar.today", "今天"))
                 }
+                val sheetChinese = remember(schedule.date) { ChineseCalendarHelper.getDayInfo(schedule.date) }
+                val extraParts = buildList {
+                    add("${sheetChinese.lunarMonthName}${sheetChinese.lunarDayName}")
+                    sheetChinese.solarTerm?.let { add(it) }
+                    sheetChinese.festival?.let { if (it != sheetChinese.solarTerm) add(it) }
+                    when (sheetChinese.holidayBadge) {
+                        HolidayBadge.REST -> add("法定休假")
+                        HolidayBadge.WORK -> add("调休上班")
+                        HolidayBadge.NONE -> Unit
+                    }
+                }
+                Text(
+                    text = extraParts.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
                 Icon(

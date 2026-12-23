@@ -182,6 +182,44 @@ fun MoveFolderArrowIcon(tint: Color, modifier: Modifier = Modifier) {
     }
 }
 
+/** New folder icon with mathematically centered plus sign inside the folder body. */
+@Composable
+fun CreateFolderCenteredIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) {
+        val s = scale24()
+        val folder = Path().apply {
+            moveTo(3.5f * s, 6f * s)
+            lineTo(9.5f * s, 6f * s)
+            lineTo(11.3f * s, 8f * s)
+            lineTo(20.5f * s, 8f * s)
+            lineTo(20.5f * s, 19f * s)
+            lineTo(3.5f * s, 19f * s)
+            close()
+        }
+        drawPath(folder, color = tint)
+        // Folder main rectangle spans x=[3.5, 20.5] (center 12.0), y=[8.0, 19.0] (center 13.5)
+        val cx = 12f * s
+        val cy = 13.5f * s
+        val half = 3.2f * s
+        drawLine(
+            color = Color.Black,
+            start = Offset(cx - half, cy),
+            end = Offset(cx + half, cy),
+            strokeWidth = 2f * s,
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Clear,
+        )
+        drawLine(
+            color = Color.Black,
+            start = Offset(cx, cy - half),
+            end = Offset(cx, cy + half),
+            strokeWidth = 2f * s,
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Clear,
+        )
+    }
+}
+
 /** 4. Search: hollow lens magnifying glass. */
 @Composable
 fun SearchMagnifierIcon(tint: Color, modifier: Modifier = Modifier) {

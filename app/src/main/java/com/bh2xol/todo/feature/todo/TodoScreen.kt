@@ -86,6 +86,7 @@ import com.bh2xol.todo.core.ui.LocalIsCompactPhone
 import com.bh2xol.todo.core.ui.cardSurfaceColor
 import com.bh2xol.todo.core.ui.showUndoSnackbar
 import com.bh2xol.todo.feature.rail.CalendarGridIcon
+import com.bh2xol.todo.feature.rail.CreateFolderCenteredIcon
 import com.bh2xol.todo.feature.rail.InboxBoxIcon
 import com.bh2xol.todo.feature.rail.TodayCalendarIcon
 import kotlinx.coroutines.launch
@@ -169,11 +170,9 @@ fun TodoDirectoryPane(
                     onClick = { showCreateFolder = true },
                     modifier = Modifier.size(32.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.CreateNewFolder,
-                        contentDescription = tr("todo.new_folder", "新建清单"),
+                    CreateFolderCenteredIcon(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
