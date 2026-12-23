@@ -240,9 +240,10 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
             continue
         }
 
-        headingRegex.matchEntire(trimmed)?.let { m ->
+        val headingMatch = headingRegex.matchEntire(trimmed)
+        if (headingMatch != null) {
             flushParagraph()
-            out.add(MdBlock.Heading(m.groupValues[1].length, m.groupValues[2]))
+            out.add(MdBlock.Heading(headingMatch.groupValues[1].length, headingMatch.groupValues[2]))
             i++
             continue
         }
@@ -254,18 +255,20 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
             continue
         }
 
-        bulletRegex.matchEntire(line)?.let { m ->
+        val bulletMatch = bulletRegex.matchEntire(line)
+        if (bulletMatch != null) {
             flushParagraph()
-            val indent = (m.groupValues[1].length / 2).coerceAtMost(4)
-            out.add(MdBlock.BulletItem(indent, m.groupValues[2]))
+            val indent = (bulletMatch.groupValues[1].length / 2).coerceAtMost(4)
+            out.add(MdBlock.BulletItem(indent, bulletMatch.groupValues[2]))
             i++
             continue
         }
 
-        numberRegex.matchEntire(line)?.let { m ->
+        val numberMatch = numberRegex.matchEntire(line)
+        if (numberMatch != null) {
             flushParagraph()
-            val indent = (m.groupValues[1].length / 2).coerceAtMost(4)
-            out.add(MdBlock.NumberedItem(m.groupValues[2], indent, m.groupValues[3]))
+            val indent = (numberMatch.groupValues[1].length / 2).coerceAtMost(4)
+            out.add(MdBlock.NumberedItem(numberMatch.groupValues[2], indent, numberMatch.groupValues[3]))
             i++
             continue
         }

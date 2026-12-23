@@ -624,6 +624,9 @@ private fun PomodoroTaskPickerDialog(
         }
     }
 
+    val todayLabel = tr("todo.today", "今天")
+    val inboxLabel = tr("todo.inbox", "收集箱")
+
     AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("选择专注任务") },
@@ -667,8 +670,8 @@ private fun PomodoroTaskPickerDialog(
                     if (roots.isEmpty()) return@forEach
                     val folderExpanded = expandedFolders[folder.id] ?: true
                     val folderLabel = when (folder.kind) {
-                        FolderKind.TODAY -> tr("todo.today", "今天")
-                        FolderKind.INBOX -> tr("todo.inbox", "收集箱")
+                        FolderKind.TODAY -> todayLabel
+                        FolderKind.INBOX -> inboxLabel
                         else -> folder.name
                     }
                     item(key = "folder_${folder.id}") {
