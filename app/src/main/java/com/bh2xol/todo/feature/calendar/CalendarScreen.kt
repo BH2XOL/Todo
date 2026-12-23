@@ -59,11 +59,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
@@ -100,7 +102,7 @@ import kotlin.math.abs
 private const val PAGER_PAGE_COUNT = 20_000
 private const val PAGER_ANCHOR = PAGER_PAGE_COUNT / 2
 private val BAR_EDGE_HOT_ZONE = 22.dp
-private val TIMED_EDGE_HOT_ZONE = 12.dp
+private val TIMED_EDGE_HOT_ZONE = 14.dp
 
 private val HOLIDAY_REST_COLOR = Color(0xFFDC2626)
 private val HOLIDAY_WORK_COLOR = Color(0xFF64748B)
@@ -1877,6 +1879,20 @@ private fun WeekScheduleView(
     val density = LocalDensity.current
     val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val surfaceColor = cardSurfaceColor()
+    val dragController = LocalCalendarDragController.current
+    val scrollLocked = dragController?.scrollLocked == true
+    var gridViewportCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val gridClipRectProvider = remember(dragController) {
+        {
+            val root = dragController?.rootCoordinates
+            val vp = gridViewportCoords
+            if (root != null && vp != null && root.isAttached && vp.isAttached) {
+                root.localBoundingBoxOf(vp, clipBounds = true)
+            } else {
+                null
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         val targetPx = with(density) { (hourHeight * 8).roundToPx() }
@@ -1946,7 +1962,7 @@ private fun WeekScheduleView(
                         modifier = if (isCompactPhone) {
                             Modifier
                                 .weight(1f)
-                                .horizontalScroll(horizontalScrollState)
+                                .horizontalScroll(horizontalScrollState, enabled = !scrollLocked)
                                 .width(dayColumnWidth * 7)
                                 .height(stripHeight)
                         } else {
@@ -2030,7 +2046,8 @@ private fun WeekScheduleView(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(scrollState),
+                    .onGloballyPositioned { gridViewportCoords = it }
+                    .verticalScroll(scrollState, enabled = !scrollLocked),
             ) {
                 Column(modifier = Modifier.width(timeAxisWidth)) {
                     for (h in 0 until 24) {
@@ -2054,7 +2071,7 @@ private fun WeekScheduleView(
                     modifier = if (isCompactPhone) {
                         Modifier
                             .weight(1f)
-                            .horizontalScroll(horizontalScrollState)
+                            .horizontalScroll(horizontalScrollState, enabled = !scrollLocked)
                             .width(dayColumnWidth * 7)
                             .height(hourHeight * 24)
                     } else {
@@ -2149,6 +2166,7 @@ private fun WeekScheduleView(
                             dayColWidthPx = colWidthPx,
                             hourHeightPx = hourHeightPx,
                             zone = zone,
+                            clipRectProvider = gridClipRectProvider,
                             onInspect = { onInspectItem(block.childItem) },
                         )
                     }
@@ -2168,6 +2186,7 @@ private fun DraggableTimedBlock(
     dayColWidthPx: Float,
     hourHeightPx: Float,
     zone: ZoneId,
+    clipRectProvider: (() -> Rect?)?,
     onInspect: () -> Unit,
 ) {
     val controller = LocalCalendarDragController.current
@@ -2175,6 +2194,8 @@ private fun DraggableTimedBlock(
     val accent = accessibleAccentColor(block.colorHex)
     val shape = RoundedCornerShape(6.dp)
     val showTwoLines = heightDp >= 36.dp && widthDp >= 52.dp && !block.parentTitle.isNullOrBlank()
+    val maxExtendUpPx = -(block.startMinuteOfDay / 60f) * hourHeightPx
+    val maxExtendDownPx = ((23 * 60 + 59 - block.endMinuteOfDay).coerceAtLeast(0) / 60f) * hourHeightPx
 
     val dragModifier = rememberCalendarDragModifier(
         spec = CalendarDragSpec(
@@ -2190,6 +2211,9 @@ private fun DraggableTimedBlock(
             title = block.childItem.title,
             subtitle = block.parentTitle,
             zone = zone,
+            minDeltaY = maxExtendUpPx,
+            maxDeltaY = maxExtendDownPx,
+            clipRectProvider = clipRectProvider,
         ),
         edgeHotZone = TIMED_EDGE_HOT_ZONE,
         onTap = onInspect,
@@ -2200,12 +2224,12 @@ private fun DraggableTimedBlock(
             .offset(x = xOffset, y = topDp)
             .width(widthDp)
             .height(heightDp)
+            .then(dragModifier)
             .padding(horizontal = 1.5.dp, vertical = 1.dp)
             .graphicsLayer { alpha = if (faded) 0.3f else 1f }
             .clip(shape)
             .background(accent.copy(alpha = 0.16f))
-            .border(0.9.dp, accent.copy(alpha = 0.52f), shape)
-            .then(dragModifier),
+            .border(0.9.dp, accent.copy(alpha = 0.52f), shape),
     ) {
         Column(
             modifier = Modifier
@@ -2297,6 +2321,7 @@ private fun WeekTasksSwimlaneView(
     val density = LocalDensity.current
     val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val surfaceColor = cardSurfaceColor()
+    val scrollLocked = LocalCalendarDragController.current?.scrollLocked == true
 
     Surface(
         modifier = modifier
@@ -2334,7 +2359,7 @@ private fun WeekTasksSwimlaneView(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .verticalScroll(verticalScrollState),
+                        .verticalScroll(verticalScrollState, enabled = !scrollLocked),
                 ) {
                     swimlanes.forEachIndexed { rowIdx, lane ->
                         val lanes = lane.laneCount.coerceAtLeast(1)
@@ -2392,7 +2417,7 @@ private fun WeekTasksSwimlaneView(
                                 modifier = if (isCompactPhone) {
                                     Modifier
                                         .weight(1f)
-                                        .horizontalScroll(horizontalScrollState)
+                                        .horizontalScroll(horizontalScrollState, enabled = !scrollLocked)
                                         .width(dayColumnWidth * 7)
                                         .fillMaxHeight()
                                 } else {

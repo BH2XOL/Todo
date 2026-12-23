@@ -126,4 +126,33 @@ class CalendarDragMathTest {
         assertEquals(millis(2026, 4, 10, 9, 0), shrunk.startAtMillis)
         assertEquals(millis(2026, 4, 10, 9, 30), shrunk.endAtMillis)
     }
+
+    @Test
+    fun `timed resize end and move clamp within 23_59 of target day`() {
+        val item = sampleItem(
+            start = millis(2026, 4, 10, 22, 30),
+            end = millis(2026, 4, 10, 23, 30),
+        )
+        val extended = CalendarDragMath.resolve(
+            item = item,
+            axis = CalendarDragAxis.TIMED,
+            mode = CalendarDragMode.RESIZE_END,
+            snap = CalendarDragSnap(deltaDays = 0, deltaMinutes = 90),
+            zone = zone,
+            nowMillis = 1000L,
+        )
+        assertEquals(millis(2026, 4, 10, 22, 30), extended.startAtMillis)
+        assertEquals(millis(2026, 4, 10, 23, 59), extended.endAtMillis)
+
+        val shiftedDown = CalendarDragMath.resolve(
+            item = item,
+            axis = CalendarDragAxis.TIMED,
+            mode = CalendarDragMode.MOVE,
+            snap = CalendarDragSnap(deltaDays = 1, deltaMinutes = 120),
+            zone = zone,
+            nowMillis = 1000L,
+        )
+        assertEquals(millis(2026, 4, 11, 22, 59), shiftedDown.startAtMillis)
+        assertEquals(millis(2026, 4, 11, 23, 59), shiftedDown.endAtMillis)
+    }
 }

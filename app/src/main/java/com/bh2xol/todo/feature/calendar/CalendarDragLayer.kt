@@ -32,6 +32,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -39,6 +40,7 @@ import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
@@ -99,6 +101,9 @@ internal class CalendarDragSession(
     val rowHeightPx: Float,
     /** Minimal visual extent along the resize axis. */
     val minExtentPx: Float,
+    val minDeltaY: Float,
+    val maxDeltaY: Float,
+    val clipRectProvider: (() -> Rect?)?,
     val accent: Color,
     val title: String,
     val subtitle: String?,
@@ -119,6 +124,10 @@ internal class CalendarDragController(private val scope: CoroutineScope) {
 
     var pagerLocked by mutableStateOf(false)
         private set
+
+    /** True while an edge handle is pressed or a drag is active; locks pager AND scroll containers. */
+    val scrollLocked: Boolean
+        get() = pagerLocked || phase == CalendarDragPhase.DRAGGING
     var session by mutableStateOf<CalendarDragSession?>(null)
         private set
     var phase by mutableStateOf(CalendarDragPhase.IDLE)
@@ -156,9 +165,11 @@ internal class CalendarDragController(private val scope: CoroutineScope) {
     }
 
     fun dragBy(delta: Offset) {
+        val s = session ?: return
         if (phase != CalendarDragPhase.DRAGGING) return
-        dx += delta.x
-        dy += delta.y
+        val clamped = clampDelta(s, Offset(dx + delta.x, dy + delta.y))
+        dx = clamped.x
+        dy = clamped.y
     }
 
     fun end() {
@@ -236,26 +247,35 @@ internal class CalendarDragController(private val scope: CoroutineScope) {
 
     // ---- geometry (read from layout / draw phase only) ----
 
-    private fun effectiveDelta(s: CalendarDragSession): Offset {
+    private fun clampDelta(s: CalendarDragSession, raw: Offset): Offset {
         val maxShrinkX = (s.originRect.width - s.minExtentPx).coerceAtLeast(0f)
         val maxShrinkY = (s.originRect.height - s.minExtentPx).coerceAtLeast(0f)
         return when (s.axis) {
             CalendarDragAxis.DAYS -> when (s.mode) {
-                CalendarDragMode.MOVE -> Offset(dx, if (s.rowHeightPx > 0f) dy else 0f)
-                CalendarDragMode.RESIZE_START -> Offset(dx.coerceAtMost(maxShrinkX), 0f)
-                CalendarDragMode.RESIZE_END -> Offset(dx.coerceAtLeast(-maxShrinkX), 0f)
+                CalendarDragMode.MOVE -> Offset(raw.x, if (s.rowHeightPx > 0f) raw.y else 0f)
+                CalendarDragMode.RESIZE_START -> Offset(raw.x.coerceAtMost(maxShrinkX), 0f)
+                CalendarDragMode.RESIZE_END -> Offset(raw.x.coerceAtLeast(-maxShrinkX), 0f)
             }
-            CalendarDragAxis.TIMED -> when (s.mode) {
-                CalendarDragMode.MOVE -> Offset(dx, dy)
-                CalendarDragMode.RESIZE_START -> Offset(0f, dy.coerceAtMost(maxShrinkY))
-                CalendarDragMode.RESIZE_END -> Offset(0f, dy.coerceAtLeast(-maxShrinkY))
+            CalendarDragAxis.TIMED -> {
+                val minY = when (s.mode) {
+                    CalendarDragMode.MOVE, CalendarDragMode.RESIZE_START -> s.minDeltaY
+                    CalendarDragMode.RESIZE_END -> (-maxShrinkY).coerceAtLeast(s.minDeltaY)
+                }
+                val maxY = when (s.mode) {
+                    CalendarDragMode.MOVE, CalendarDragMode.RESIZE_END -> s.maxDeltaY
+                    CalendarDragMode.RESIZE_START -> maxShrinkY.coerceAtMost(s.maxDeltaY)
+                }.coerceAtLeast(minY)
+                val x = if (s.mode == CalendarDragMode.MOVE) raw.x else 0f
+                Offset(x, raw.y.coerceIn(minY, maxY))
             }
         }
     }
 
+    private fun effectiveDelta(s: CalendarDragSession): Offset = clampDelta(s, Offset(dx, dy))
+
     private fun snappedDelta(s: CalendarDragSession, d: Offset): Offset {
         val colW = s.colWidthPx.coerceAtLeast(1f)
-        return when (s.axis) {
+        val rawSnapped = when (s.axis) {
             CalendarDragAxis.DAYS -> {
                 val x = (d.x / colW).roundToInt() * colW
                 val y = if (s.mode == CalendarDragMode.MOVE && s.rowHeightPx > 0f) {
@@ -271,6 +291,7 @@ internal class CalendarDragController(private val scope: CoroutineScope) {
                 Offset(x, (d.y / stepPx).roundToInt() * stepPx)
             }
         }
+        return clampDelta(s, rawSnapped)
     }
 
     private fun rectFor(s: CalendarDragSession, d: Offset): Rect {
@@ -354,6 +375,9 @@ internal class CalendarDragSpec(
     val title: String,
     val subtitle: String?,
     val zone: ZoneId,
+    val minDeltaY: Float = Float.NEGATIVE_INFINITY,
+    val maxDeltaY: Float = Float.POSITIVE_INFINITY,
+    val clipRectProvider: (() -> Rect?)? = null,
 )
 
 private class CoordinatesHolder {
@@ -400,6 +424,9 @@ internal fun rememberCalendarDragModifier(
                         colWidthPx = s.colWidthPx,
                         rowHeightPx = s.rowHeightPx,
                         minExtentPx = s.minExtentPx,
+                        minDeltaY = s.minDeltaY,
+                        maxDeltaY = s.maxDeltaY,
+                        clipRectProvider = s.clipRectProvider,
                         accent = s.accent,
                         title = s.title,
                         subtitle = s.subtitle,
@@ -539,105 +566,117 @@ internal fun CalendarDragGhostOverlay(
     val label by remember(session) { derivedStateOf { controller.previewLabel() } }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Snapped landing slot (draw phase only).
-        Spacer(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    val target = controller.dropTargetRect() ?: return@drawBehind
-                    val radius = CornerRadius(6.dp.toPx())
-                    drawRoundRect(
-                        color = accent.copy(alpha = 0.10f),
-                        topLeft = target.topLeft,
-                        size = target.size,
-                        cornerRadius = radius,
-                    )
-                    drawRoundRect(
-                        color = accent.copy(alpha = 0.75f),
-                        topLeft = target.topLeft,
-                        size = target.size,
-                        cornerRadius = radius,
-                        style = Stroke(
-                            width = 1.2.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())),
-                        ),
-                    )
-                },
-        )
-
-        // Floating ghost: geometry is read in the layout phase only → no recomposition per frame.
         Box(
             modifier = Modifier
-                .placeAtRect { controller.ghostRect() }
-                .graphicsLayer {
-                    shadowElevation = 8.dp.toPx()
-                    shape = ghostShape
-                    clip = true
-                }
-                .background(surface)
-                .background(accent.copy(alpha = 0.26f))
-                .border(1.2.dp, accent.copy(alpha = 0.85f), ghostShape)
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-            contentAlignment = if (session.axis == CalendarDragAxis.DAYS) Alignment.CenterStart else Alignment.TopStart,
+                .fillMaxSize()
+                .clipToRootRect { session.clipRectProvider?.invoke() },
         ) {
-            if (session.axis == CalendarDragAxis.DAYS) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    if (!session.subtitle.isNullOrBlank()) {
+            // Snapped landing slot (draw phase only).
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val target = controller.dropTargetRect() ?: return@drawBehind
+                        val radius = CornerRadius(6.dp.toPx())
+                        drawRoundRect(
+                            color = accent.copy(alpha = 0.10f),
+                            topLeft = target.topLeft,
+                            size = target.size,
+                            cornerRadius = radius,
+                        )
+                        drawRoundRect(
+                            color = accent.copy(alpha = 0.75f),
+                            topLeft = target.topLeft,
+                            size = target.size,
+                            cornerRadius = radius,
+                            style = Stroke(
+                                width = 1.2.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())),
+                            ),
+                        )
+                    },
+            )
+
+            // Floating ghost: geometry is read in the layout phase only → no recomposition per frame.
+            Box(
+                modifier = Modifier
+                    .placeAtRect { controller.ghostRect() }
+                    .graphicsLayer {
+                        shadowElevation = 8.dp.toPx()
+                        shape = ghostShape
+                        clip = true
+                    }
+                    .background(surface)
+                    .background(accent.copy(alpha = 0.26f))
+                    .border(1.2.dp, accent.copy(alpha = 0.85f), ghostShape)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                contentAlignment = if (session.axis == CalendarDragAxis.DAYS) Alignment.CenterStart else Alignment.TopStart,
+            ) {
+                if (session.axis == CalendarDragAxis.DAYS) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        if (!session.subtitle.isNullOrBlank()) {
+                            Text(
+                                text = session.subtitle,
+                                fontSize = 9.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(0.45f, fill = false),
+                            )
+                            Text(text = "·", fontSize = 9.sp, color = accent)
+                        }
                         Text(
-                            text = session.subtitle,
-                            fontSize = 9.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = session.title,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(0.45f, fill = false),
+                            modifier = Modifier.weight(1f, fill = false),
                         )
-                        Text(text = "·", fontSize = 9.sp, color = accent)
                     }
-                    Text(
-                        text = session.title,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                }
-            } else {
-                Column(
-                    modifier = Modifier.padding(vertical = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
-                    if (!session.subtitle.isNullOrBlank()) {
+                } else {
+                    Column(
+                        modifier = Modifier.padding(vertical = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        if (!session.subtitle.isNullOrBlank()) {
+                            Text(
+                                text = session.subtitle,
+                                fontSize = 9.sp,
+                                lineHeight = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(
-                            text = session.subtitle,
-                            fontSize = 9.sp,
-                            lineHeight = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                            text = session.title,
+                            fontSize = 10.5.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = session.title,
-                        fontSize = 10.5.sp,
-                        lineHeight = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
         }
 
-        // Snapped target date / time pill.
+        // Snapped target date / time pill (kept unclipped, clamped inside root bounds).
         val text = label
         if (text != null) {
-            Box(modifier = Modifier.placeNextToRect { controller.ghostRect() }) {
+            Box(
+                modifier = Modifier.placeNextToRect {
+                    val raw = controller.ghostRect()
+                    val clip = session.clipRectProvider?.invoke()
+                    if (clip == null) raw else raw.intersect(clip).let { if (it.isEmpty) raw else it }
+                },
+            ) {
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = MaterialTheme.colorScheme.inverseSurface,
@@ -653,6 +692,17 @@ internal fun CalendarDragGhostOverlay(
                     )
                 }
             }
+        }
+    }
+}
+
+private fun Modifier.clipToRootRect(rect: () -> Rect?): Modifier = drawWithContent {
+    val r = rect()
+    if (r == null) {
+        drawContent()
+    } else {
+        clipRect(left = r.left, top = r.top, right = r.right, bottom = r.bottom) {
+            this@drawWithContent.drawContent()
         }
     }
 }
@@ -680,7 +730,8 @@ private fun Modifier.placeNextToRect(rect: () -> Rect): Modifier = layout { meas
         val gap = 6.dp.roundToPx()
         val x = r.left.roundToInt().coerceIn(0, (layoutW - placeable.width).coerceAtLeast(0))
         val above = r.top.roundToInt() - placeable.height - gap
-        val y = if (above >= 0) above else (r.bottom.roundToInt() + gap)
+        val y = (if (above >= 0) above else (r.bottom.roundToInt() + gap))
+            .coerceIn(0, (layoutH - placeable.height).coerceAtLeast(0))
         placeable.place(x, y)
     }
 }

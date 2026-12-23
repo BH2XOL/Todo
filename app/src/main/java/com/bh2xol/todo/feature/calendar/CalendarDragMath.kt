@@ -79,9 +79,9 @@ internal object CalendarDragMath {
             CalendarDragMode.RESIZE_END -> resizeItemEndByDays(item, snap.deltaDays, zone, nowMillis)
         }
         CalendarDragAxis.TIMED -> when (mode) {
-            CalendarDragMode.MOVE -> shiftItemByDaysAndMinutes(item, snap.deltaDays, snap.deltaMinutes, zone, nowMillis)
-            CalendarDragMode.RESIZE_START -> resizeTimedStartByMinutes(item, snap.deltaMinutes, nowMillis)
-            CalendarDragMode.RESIZE_END -> resizeTimedEndByMinutes(item, snap.deltaMinutes, nowMillis)
+            CalendarDragMode.MOVE -> shiftTimedBlock(item, snap.deltaDays, snap.deltaMinutes, zone, nowMillis)
+            CalendarDragMode.RESIZE_START -> resizeTimedStartByMinutes(item, snap.deltaMinutes, zone, nowMillis)
+            CalendarDragMode.RESIZE_END -> resizeTimedEndByMinutes(item, snap.deltaMinutes, zone, nowMillis)
         }
     }
 
@@ -101,6 +101,43 @@ internal object CalendarDragMath {
         return item.copy(
             startAtMillis = shift(startMs),
             endAtMillis = item.endAtMillis?.let { shift(it) },
+            updatedAtMillis = nowMillis,
+        )
+    }
+
+    /**
+     * Shifts a single-day timed block while clamping it inside `[00:00, 23:59]` of the target date
+     * so dragging near midnight never spills into tomorrow and ejects the block to the all-day strip.
+     */
+    fun shiftTimedBlock(
+        item: TodoItem,
+        deltaDays: Int,
+        deltaMinutes: Int,
+        zone: ZoneId,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): TodoItem {
+        val startMs = item.startAtMillis ?: return item
+        val startZdt = Instant.ofEpochMilli(startMs).atZone(zone)
+        val targetDate = startZdt.toLocalDate().plusDays(deltaDays.toLong())
+        val dayStart = targetDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayEnd = targetDate.atTime(23, 59).atZone(zone).toInstant().toEpochMilli()
+
+        val rawNewStart = startZdt.plusDays(deltaDays.toLong())
+            .plusMinutes(deltaMinutes.toLong())
+            .toInstant()
+            .toEpochMilli()
+        val endMs = item.endAtMillis
+        if (endMs == null) {
+            return item.copy(
+                startAtMillis = rawNewStart.coerceIn(dayStart, dayEnd),
+                updatedAtMillis = nowMillis,
+            )
+        }
+        val duration = (endMs - startMs).coerceAtLeast(0L).coerceAtMost(dayEnd - dayStart)
+        val clampedStart = rawNewStart.coerceIn(dayStart, (dayEnd - duration).coerceAtLeast(dayStart))
+        return item.copy(
+            startAtMillis = clampedStart,
+            endAtMillis = (clampedStart + duration).coerceAtMost(dayEnd),
             updatedAtMillis = nowMillis,
         )
     }
@@ -144,12 +181,18 @@ internal object CalendarDragMath {
     fun resizeTimedStartByMinutes(
         item: TodoItem,
         deltaMinutes: Int,
+        zone: ZoneId = ZoneId.systemDefault(),
         nowMillis: Long = System.currentTimeMillis(),
     ): TodoItem {
         val startMs = item.startAtMillis ?: return item
+        val startDate = Instant.ofEpochMilli(startMs).atZone(zone).toLocalDate()
+        val dayStart = startDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayEnd = startDate.atTime(23, 59).atZone(zone).toInstant().toEpochMilli()
         val minDurMs = MIN_TIMED_DURATION_MINUTES * 60_000L
-        val endMs = (item.endAtMillis ?: (startMs + minDurMs)).coerceAtLeast(startMs + minDurMs)
-        val newStart = (startMs + deltaMinutes * 60_000L).coerceAtMost(endMs - minDurMs)
+        val endMs = (item.endAtMillis ?: (startMs + minDurMs)).coerceIn(startMs, dayEnd)
+            .coerceAtLeast((startMs + minDurMs).coerceAtMost(dayEnd))
+        val maxStart = (endMs - minDurMs).coerceAtLeast(dayStart)
+        val newStart = (startMs + deltaMinutes * 60_000L).coerceIn(dayStart, maxStart)
         return item.copy(
             startAtMillis = newStart,
             endAtMillis = endMs,
@@ -161,12 +204,16 @@ internal object CalendarDragMath {
     fun resizeTimedEndByMinutes(
         item: TodoItem,
         deltaMinutes: Int,
+        zone: ZoneId = ZoneId.systemDefault(),
         nowMillis: Long = System.currentTimeMillis(),
     ): TodoItem {
         val startMs = item.startAtMillis ?: return item
+        val startDate = Instant.ofEpochMilli(startMs).atZone(zone).toLocalDate()
+        val dayEnd = startDate.atTime(23, 59).atZone(zone).toInstant().toEpochMilli()
         val minDurMs = MIN_TIMED_DURATION_MINUTES * 60_000L
-        val endMs = (item.endAtMillis ?: (startMs + minDurMs)).coerceAtLeast(startMs + minDurMs)
-        val newEnd = (endMs + deltaMinutes * 60_000L).coerceAtLeast(startMs + minDurMs)
+        val minEnd = (startMs + minDurMs).coerceAtMost(dayEnd)
+        val endMs = (item.endAtMillis ?: minEnd).coerceIn(minEnd, dayEnd)
+        val newEnd = (endMs + deltaMinutes * 60_000L).coerceIn(minEnd, dayEnd)
         return item.copy(
             startAtMillis = startMs,
             endAtMillis = newEnd,
