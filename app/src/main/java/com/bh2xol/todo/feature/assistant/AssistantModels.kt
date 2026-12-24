@@ -3,6 +3,7 @@ package com.bh2xol.todo.feature.assistant
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 
 data class AssistantSkill(
@@ -37,6 +38,103 @@ data class ChatMessage(
     val role: String, // user | assistant | tool
     val content: String,
 )
+
+data class AssistantSession(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String = "新对话",
+    val messages: List<ChatMessage> = emptyList(),
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+)
+
+class AssistantSessionStore(context: Context) {
+    private val prefs = context.getSharedPreferences("todo_assistant_prefs", Context.MODE_PRIVATE)
+    private val storeFile = File(context.filesDir, "assistant_sessions.json")
+
+    var activeSessionId: String?
+        get() = prefs.getString("active_session_id", null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            if (value.isNullOrBlank()) {
+                prefs.edit().remove("active_session_id").apply()
+            } else {
+                prefs.edit().putString("active_session_id", value).apply()
+            }
+        }
+
+    fun loadSessions(): List<AssistantSession> {
+        val raw = runCatching {
+            if (storeFile.exists()) storeFile.readText(Charsets.UTF_8) else ""
+        }.getOrDefault("")
+        val parsed = parseSessions(raw)
+        return if (parsed.isNotEmpty()) parsed else listOf(AssistantSession())
+    }
+
+    fun saveSessions(sessions: List<AssistantSession>, activeId: String? = activeSessionId) {
+        val json = serializeSessions(sessions)
+        runCatching {
+            val tmp = File(storeFile.parentFile, "${storeFile.name}.tmp")
+            tmp.writeText(json, Charsets.UTF_8)
+            if (storeFile.exists()) storeFile.delete()
+            if (!tmp.renameTo(storeFile)) {
+                storeFile.writeText(json, Charsets.UTF_8)
+                tmp.delete()
+            }
+        }
+        if (activeId != null) {
+            activeSessionId = activeId
+        }
+    }
+
+    companion object {
+        internal fun serializeSessions(sessions: List<AssistantSession>): String {
+            val arr = JSONArray()
+            sessions.forEach { session ->
+                val msgs = JSONArray()
+                session.messages.forEach { m ->
+                    msgs.put(
+                        JSONObject()
+                            .put("id", m.id)
+                            .put("role", m.role)
+                            .put("content", m.content)
+                    )
+                }
+                arr.put(
+                    JSONObject()
+                        .put("id", session.id)
+                        .put("title", session.title)
+                        .put("updatedAtMillis", session.updatedAtMillis)
+                        .put("messages", msgs)
+                )
+            }
+            return arr.toString()
+        }
+
+        internal fun parseSessions(raw: String): List<AssistantSession> {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(trimmed)
+                List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    val msgsArr = o.optJSONArray("messages") ?: JSONArray()
+                    val msgs = List(msgsArr.length()) { j ->
+                        val mo = msgsArr.getJSONObject(j)
+                        ChatMessage(
+                            id = mo.optString("id").ifBlank { UUID.randomUUID().toString() },
+                            role = mo.optString("role", "user"),
+                            content = mo.optString("content", ""),
+                        )
+                    }
+                    AssistantSession(
+                        id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+                        title = o.optString("title", "新对话").ifBlank { "新对话" },
+                        messages = msgs,
+                        updatedAtMillis = o.optLong("updatedAtMillis", 0L),
+                    )
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+}
 
 class AssistantConfigStore(context: Context) {
     private val prefs = context.getSharedPreferences("todo_assistant_prefs", Context.MODE_PRIVATE)

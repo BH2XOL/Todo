@@ -98,6 +98,8 @@ import com.bh2xol.todo.core.ui.LocalAppSnackbarHostState
 import com.bh2xol.todo.core.ui.LocalIsCompactPhone
 import com.bh2xol.todo.feature.assistant.AssistantConfigStore
 import com.bh2xol.todo.feature.assistant.AssistantScreen
+import com.bh2xol.todo.feature.assistant.AssistantSession
+import com.bh2xol.todo.feature.assistant.AssistantSessionStore
 import com.bh2xol.todo.feature.assistant.ChatMessage
 import com.bh2xol.todo.feature.calendar.CalendarScreen
 import com.bh2xol.todo.feature.calendar.HolidayBadge
@@ -150,9 +152,11 @@ fun TodoRootApp() {
     val themeStore = remember { ThemeStore(appCtx) }
     val pluginManager = remember { PluginManager(appCtx) }
     val assistantStore = remember { AssistantConfigStore(appCtx) }
+    val assistantSessionStore = remember { AssistantSessionStore(appCtx) }
 
     var settings by remember { mutableStateOf(settingsStore.load()) }
     var activePack by remember { mutableStateOf(i18n.currentPack()) }
+    var savedThemes by remember { mutableStateOf(themeStore.listThemes()) }
     var themePack by remember { mutableStateOf(themeStore.loadActiveTheme()) }
     var darkMode by remember { mutableStateOf(themeStore.darkMode) }
     var dynamicColor by remember { mutableStateOf(themeStore.useDynamicColor) }
@@ -176,9 +180,71 @@ fun TodoRootApp() {
     var selectedFolderId by rememberSaveable { mutableStateOf(TodoFolder.ID_INBOX) }
     var selectedTodoRootId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    // Lifted long-lived state (survives tab switching)
+    // Lifted long-lived state (survives tab switching & persisted across restarts)
     val pomodoroController = remember { PomodoroTimerController() }
-    val assistantMessages = remember { mutableStateListOf<ChatMessage>() }
+    var assistantSessions by remember { mutableStateOf(assistantSessionStore.loadSessions()) }
+    var activeAssistantSessionId by remember {
+        val loaded = assistantSessions
+        val savedId = assistantSessionStore.activeSessionId
+        val initialId = loaded.firstOrNull { it.id == savedId }?.id ?: loaded.first().id
+        mutableStateOf(initialId)
+    }
+    var assistantDraftInput by remember { mutableStateOf("") }
+    val assistantMessages = remember {
+        mutableStateListOf<ChatMessage>().apply {
+            val initial = assistantSessions.firstOrNull { it.id == activeAssistantSessionId }
+            if (initial != null) addAll(initial.messages)
+        }
+    }
+
+    fun persistAssistantSessions(updated: List<AssistantSession>, activeId: String) {
+        assistantSessions = updated
+        activeAssistantSessionId = activeId
+        assistantSessionStore.saveSessions(updated, activeId)
+    }
+
+    fun switchAssistantSession(targetId: String) {
+        val target = assistantSessions.firstOrNull { it.id == targetId } ?: return
+        activeAssistantSessionId = target.id
+        assistantSessionStore.activeSessionId = target.id
+        assistantMessages.clear()
+        assistantMessages.addAll(target.messages)
+    }
+
+    fun createNewAssistantSession() {
+        val current = assistantSessions.firstOrNull { it.id == activeAssistantSessionId }
+        if (current != null && current.messages.isEmpty() && assistantMessages.isEmpty()) return
+        val newSession = AssistantSession()
+        val updated = listOf(newSession) + assistantSessions
+        assistantMessages.clear()
+        persistAssistantSessions(updated, newSession.id)
+    }
+
+    fun syncActiveSessionMessages(latest: List<ChatMessage>) {
+        val now = System.currentTimeMillis()
+        val autoTitle = latest.firstOrNull { it.role == "user" }?.content?.trim()?.take(18)
+        val exists = assistantSessions.any { it.id == activeAssistantSessionId }
+        val updated = if (exists) {
+            assistantSessions.map { s ->
+                if (s.id != activeAssistantSessionId) s
+                else s.copy(
+                    title = if (s.title == "新对话" && !autoTitle.isNullOrBlank()) autoTitle else s.title,
+                    messages = latest,
+                    updatedAtMillis = now,
+                )
+            }
+        } else {
+            listOf(
+                AssistantSession(
+                    id = activeAssistantSessionId,
+                    title = autoTitle?.ifBlank { "新对话" } ?: "新对话",
+                    messages = latest,
+                    updatedAtMillis = now,
+                )
+            ) + assistantSessions
+        }
+        persistAssistantSessions(updated, activeAssistantSessionId)
+    }
 
     var activeImportKind by remember { mutableStateOf<ImportKind?>(null) }
     var pendingAttachmentTarget by remember { mutableStateOf<TodoItem?>(null) }
@@ -431,6 +497,7 @@ fun TodoRootApp() {
                         } ?: Result.failure(IllegalStateException("无法读取主题包"))
                     }
                     res.onSuccess { imported ->
+                        savedThemes = themeStore.listThemes()
                         themePack = imported
                         showToast("已应用主题「${imported.name}」")
                     }.onFailure { e ->
@@ -729,8 +796,37 @@ fun TodoRootApp() {
                                 configStore = assistantStore,
                                 repository = repository,
                                 messages = assistantMessages,
-                                onClearMessages = { assistantMessages.clear() },
+                                onClearMessages = { createNewAssistantSession() },
                                 onDataChanged = { refreshDataAndScheduleReminders() },
+                                draftInput = assistantDraftInput,
+                                onDraftInputChange = { assistantDraftInput = it },
+                                sessions = assistantSessions,
+                                activeSessionId = activeAssistantSessionId,
+                                onSelectSession = { switchAssistantSession(it) },
+                                onNewSession = { createNewAssistantSession() },
+                                onRenameSession = { id, newTitle ->
+                                    val updated = assistantSessions.map { s ->
+                                        if (s.id == id) s.copy(title = newTitle, updatedAtMillis = System.currentTimeMillis()) else s
+                                    }
+                                    persistAssistantSessions(updated, activeAssistantSessionId)
+                                },
+                                onDeleteSession = { id ->
+                                    val deletingActive = activeAssistantSessionId == id
+                                    val remaining = assistantSessions.filterNot { it.id == id }
+                                    if (remaining.isEmpty()) {
+                                        val fresh = AssistantSession()
+                                        assistantMessages.clear()
+                                        persistAssistantSessions(listOf(fresh), fresh.id)
+                                    } else {
+                                        val nextActive = if (deletingActive) remaining.first().id else activeAssistantSessionId
+                                        persistAssistantSessions(remaining, nextActive)
+                                        if (deletingActive) {
+                                            assistantMessages.clear()
+                                            remaining.firstOrNull { it.id == nextActive }?.let { assistantMessages.addAll(it.messages) }
+                                        }
+                                    }
+                                },
+                                onMessagesUpdated = { syncActiveSessionMessages(it) },
                                 modifier = bodyMod,
                             )
                             NavModule.SETTINGS -> SettingsScreen(
@@ -738,6 +834,7 @@ fun TodoRootApp() {
                                 i18n = i18n,
                                 activePack = activePack,
                                 themePack = themePack,
+                                savedThemes = savedThemes,
                                 darkMode = darkMode,
                                 useDynamicColor = dynamicColor,
                                 plugins = plugins,
@@ -769,6 +866,17 @@ fun TodoRootApp() {
                                     activeImportKind = kind
                                     val mime = if (kind == ImportKind.LANGUAGE_JSON) "application/json" else "application/zip"
                                     importFileLauncher.launch(arrayOf(mime, "*/*"))
+                                },
+                                onSelectTheme = { id ->
+                                    themePack = themeStore.selectTheme(id)
+                                    savedThemes = themeStore.listThemes()
+                                    showToast("已切换主题「${themePack.name}」")
+                                },
+                                onDeleteTheme = { id ->
+                                    val next = themeStore.deleteTheme(id)
+                                    savedThemes = themeStore.listThemes()
+                                    themePack = next
+                                    showToast("已删除主题")
                                 },
                                 onResetTheme = {
                                     themeStore.resetToDefault()

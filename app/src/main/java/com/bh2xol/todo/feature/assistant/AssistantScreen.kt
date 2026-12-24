@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EventNote
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Tune
@@ -72,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bh2xol.todo.core.db.TodoRepository
 import com.bh2xol.todo.core.i18n.tr
+import com.bh2xol.todo.core.ui.AppAlertDialog
 import com.bh2xol.todo.core.ui.AppPageHeader
 import com.bh2xol.todo.core.ui.AppSectionCard
 import com.bh2xol.todo.core.ui.AppSettingRow
@@ -94,11 +96,22 @@ fun AssistantScreen(
     onClearMessages: () -> Unit,
     onDataChanged: () -> Unit,
     modifier: Modifier = Modifier,
+    draftInput: String = "",
+    onDraftInputChange: (String) -> Unit = {},
+    sessions: List<AssistantSession> = emptyList(),
+    activeSessionId: String = "",
+    onSelectSession: (String) -> Unit = {},
+    onNewSession: () -> Unit = onClearMessages,
+    onRenameSession: (String, String) -> Unit = { _, _ -> },
+    onDeleteSession: (String) -> Unit = {},
+    onMessagesUpdated: (List<ChatMessage>) -> Unit = {},
 ) {
     var config by remember { mutableStateOf(configStore.load()) }
-    var input by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var showConfig by remember { mutableStateOf(false) }
+    var showSessionsDialog by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<AssistantSession?>(null) }
+    var renameText by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
@@ -106,12 +119,14 @@ fun AssistantScreen(
         val trimmed = text.trim()
         if (trimmed.isBlank() || busy) return
         messages.add(ChatMessage(role = "user", content = trimmed))
-        input = ""
+        onMessagesUpdated(messages.toList())
+        onDraftInputChange("")
         busy = true
         scope.launch {
             val res = AssistantEngine.chat(config, messages.toList(), repository)
             res.onSuccess { reply ->
                 messages.add(ChatMessage(role = "assistant", content = reply))
+                onMessagesUpdated(messages.toList())
                 onDataChanged()
             }.onFailure { err ->
                 messages.add(
@@ -120,6 +135,7 @@ fun AssistantScreen(
                         content = "请求未能完成：${err.message ?: "请检查网络或模型配置"}",
                     )
                 )
+                onMessagesUpdated(messages.toList())
             }
             busy = false
         }
@@ -167,8 +183,21 @@ fun AssistantScreen(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 Spacer(Modifier.weight(1f))
+                if (sessions.isNotEmpty()) {
+                    IconButton(
+                        onClick = { showSessionsDialog = true },
+                        enabled = !busy,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.History,
+                            contentDescription = "历史对话",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 IconButton(
-                    onClick = { if (!busy) onClearMessages() },
+                    onClick = { if (!busy) onNewSession() },
                     enabled = !busy,
                     modifier = Modifier.size(40.dp),
                 ) {
@@ -198,8 +227,20 @@ fun AssistantScreen(
                         modelName = config.modelName.ifBlank { tr("assistant.unconfigured_model", "未配置模型") },
                         onClick = { showConfig = true },
                     )
+                    if (sessions.isNotEmpty()) {
+                        IconButton(
+                            onClick = { showSessionsDialog = true },
+                            enabled = !busy,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.History,
+                                contentDescription = "历史对话",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     IconButton(
-                        onClick = { if (!busy) onClearMessages() },
+                        onClick = { if (!busy) onNewSession() },
                         enabled = !busy,
                     ) {
                         Icon(
@@ -254,10 +295,142 @@ fun AssistantScreen(
         Spacer(Modifier.height(AppSpacing.sm))
 
         ChatInputBar(
-            value = input,
-            onValueChange = { input = it },
+            value = draftInput,
+            onValueChange = onDraftInputChange,
             busy = busy,
-            onSend = { sendPrompt(input) },
+            onSend = { sendPrompt(draftInput) },
+        )
+    }
+
+    if (showSessionsDialog) {
+        val sortedSessions = remember(sessions) {
+            sessions.sortedByDescending { it.updatedAtMillis }
+        }
+        AppAlertDialog(
+            onDismissRequest = { showSessionsDialog = false },
+            title = { Text("对话历史") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                ) {
+                    sortedSessions.forEach { session ->
+                        val isActive = session.id == activeSessionId
+                        Surface(
+                            onClick = {
+                                onSelectSession(session.id)
+                                showSessionsDialog = false
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isActive) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = session.title.ifBlank { "新对话" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${session.messages.size} 条消息",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        renameTarget = session
+                                        renameText = session.title
+                                    },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = "重命名",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteSession(session.id) },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Delete,
+                                        contentDescription = "删除对话",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onNewSession()
+                        showSessionsDialog = false
+                    },
+                ) {
+                    Text("新建对话")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSessionsDialog = false }) {
+                    Text(tr("action.close", "关闭"))
+                }
+            },
+        )
+    }
+
+    renameTarget?.let { target ->
+        AppAlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("重命名对话") },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    singleLine = true,
+                    placeholder = { Text("输入对话标题") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = renameText.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onRenameSession(target.id, trimmed)
+                        }
+                        renameTarget = null
+                    },
+                ) {
+                    Text(tr("action.save", "保存"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) {
+                    Text(tr("action.cancel", "取消"))
+                }
+            },
         )
     }
 }
