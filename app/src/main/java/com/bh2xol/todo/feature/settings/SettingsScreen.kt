@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Info
@@ -195,6 +196,7 @@ fun SettingsScreen(
     i18n: I18nManager,
     activePack: LanguagePack,
     themePack: ThemePack,
+    savedThemes: List<ThemePack> = emptyList(),
     darkMode: DarkModePreference,
     useDynamicColor: Boolean,
     plugins: List<PluginManifest>,
@@ -207,6 +209,8 @@ fun SettingsScreen(
     onDarkModeChange: (DarkModePreference) -> Unit,
     onDynamicColorChange: (Boolean) -> Unit,
     onRequestImportWithBackupWarning: (ImportKind) -> Unit,
+    onSelectTheme: (String) -> Unit = {},
+    onDeleteTheme: (String) -> Unit = {},
     onResetTheme: () -> Unit,
     onTogglePlugin: (String, Boolean) -> Unit,
     onDisableAllPlugins: () -> Unit,
@@ -270,6 +274,7 @@ fun SettingsScreen(
                     activePack = activePack,
                     availableLangs = availableLangs,
                     themePack = themePack,
+                    savedThemes = savedThemes,
                     darkMode = darkMode,
                     useDynamicColor = useDynamicColor,
                     plugins = plugins,
@@ -280,6 +285,8 @@ fun SettingsScreen(
                     onDarkModeChange = onDarkModeChange,
                     onDynamicColorChange = onDynamicColorChange,
                     onRequestImport = { pendingImport = it },
+                    onSelectTheme = onSelectTheme,
+                    onDeleteTheme = onDeleteTheme,
                     onResetTheme = onResetTheme,
                     onTogglePlugin = onTogglePlugin,
                     onDisableAllPlugins = onDisableAllPlugins,
@@ -318,6 +325,7 @@ fun SettingsScreen(
                     activePack = activePack,
                     availableLangs = availableLangs,
                     themePack = themePack,
+                    savedThemes = savedThemes,
                     darkMode = darkMode,
                     useDynamicColor = useDynamicColor,
                     plugins = plugins,
@@ -328,6 +336,8 @@ fun SettingsScreen(
                     onDarkModeChange = onDarkModeChange,
                     onDynamicColorChange = onDynamicColorChange,
                     onRequestImport = { pendingImport = it },
+                    onSelectTheme = onSelectTheme,
+                    onDeleteTheme = onDeleteTheme,
                     onResetTheme = onResetTheme,
                     onTogglePlugin = onTogglePlugin,
                     onDisableAllPlugins = onDisableAllPlugins,
@@ -562,6 +572,7 @@ private fun SettingsDetailPane(
     activePack: LanguagePack,
     availableLangs: List<LanguagePack>,
     themePack: ThemePack,
+    savedThemes: List<ThemePack>,
     darkMode: DarkModePreference,
     useDynamicColor: Boolean,
     plugins: List<PluginManifest>,
@@ -572,6 +583,8 @@ private fun SettingsDetailPane(
     onDarkModeChange: (DarkModePreference) -> Unit,
     onDynamicColorChange: (Boolean) -> Unit,
     onRequestImport: (ImportKind) -> Unit,
+    onSelectTheme: (String) -> Unit,
+    onDeleteTheme: (String) -> Unit,
     onResetTheme: () -> Unit,
     onTogglePlugin: (String, Boolean) -> Unit,
     onDisableAllPlugins: () -> Unit,
@@ -670,7 +683,10 @@ private fun SettingsDetailPane(
                 item {
                     ThemePackSection(
                         themePack = themePack,
+                        savedThemes = savedThemes,
                         onRequestImportTheme = { onRequestImport(ImportKind.THEME_ZIP) },
+                        onSelectTheme = onSelectTheme,
+                        onDeleteTheme = onDeleteTheme,
                         onResetTheme = onResetTheme,
                     )
                 }
@@ -1443,16 +1459,59 @@ private fun RemindersAndBatterySection(
 @Composable
 private fun ThemePackSection(
     themePack: ThemePack,
+    savedThemes: List<ThemePack>,
     onRequestImportTheme: () -> Unit,
+    onSelectTheme: (String) -> Unit,
+    onDeleteTheme: (String) -> Unit,
     onResetTheme: () -> Unit,
 ) {
     AppSectionCard(title = tr("settings.theme_pack", "外观主题")) {
+        val isDefaultActive = themePack.id == ThemePack.Default.id
         AppSettingRow(
-            title = themePack.name,
-            subtitle = "当前生效主题",
-            trailing = { AppSoftBadge(text = "已启用") },
-            showDivider = true,
+            title = ThemePack.Default.name,
+            subtitle = "内置默认柔雾主题",
+            trailing = {
+                if (isDefaultActive) {
+                    AppSoftBadge(text = "已启用")
+                } else {
+                    TextButton(onClick = onResetTheme) { Text("启用") }
+                }
+            },
+            showDivider = savedThemes.isNotEmpty(),
+            onClick = { if (!isDefaultActive) onResetTheme() },
         )
+        savedThemes.forEachIndexed { idx, saved ->
+            val active = saved.id == themePack.id
+            AppSettingRow(
+                title = saved.name,
+                subtitle = saved.description.ifBlank { "已导入主题 · ${saved.id}" },
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                    ) {
+                        if (active) {
+                            AppSoftBadge(text = "已启用")
+                        } else {
+                            TextButton(onClick = { onSelectTheme(saved.id) }) { Text("启用") }
+                        }
+                        IconButton(
+                            onClick = { onDeleteTheme(saved.id) },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = "删除主题",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                },
+                showDivider = idx < savedThemes.lastIndex,
+                onClick = { if (!active) onSelectTheme(saved.id) },
+            )
+        }
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1463,8 +1522,10 @@ private fun ThemePackSection(
             FilledTonalButton(onClick = onRequestImportTheme) {
                 Text("导入主题")
             }
-            OutlinedButton(onClick = onResetTheme) {
-                Text("恢复默认")
+            if (!isDefaultActive) {
+                OutlinedButton(onClick = onResetTheme) {
+                    Text("恢复默认")
+                }
             }
         }
     }

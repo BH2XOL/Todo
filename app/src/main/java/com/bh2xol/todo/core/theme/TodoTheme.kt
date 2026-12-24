@@ -84,7 +84,8 @@ fun Long.toAccessibleAccentColor(
 
 class ThemeStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("todo_theme_prefs", Context.MODE_PRIVATE)
-    private val activeDir = File(context.filesDir, "active_theme")
+    private val themesRoot = File(context.filesDir, "themes")
+    private val legacyActiveDir = File(context.filesDir, "active_theme")
 
     var darkMode: DarkModePreference
         get() = runCatching {
@@ -96,17 +97,114 @@ class ThemeStore(private val context: Context) {
         get() = prefs.getBoolean("dynamic_color", false)
         set(value) = prefs.edit().putBoolean("dynamic_color", value).apply()
 
-    fun loadActiveTheme(): ThemePack {
-        val manifest = File(activeDir, "theme.json")
-        if (!manifest.exists()) return ThemePack.Default
-        return ThemePackParser.parseThemeJson(manifest.readText(), activeDir).getOrDefault(ThemePack.Default)
+    var activeThemeId: String?
+        get() = prefs.getString("active_theme_id", null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            if (value.isNullOrBlank()) {
+                prefs.edit().remove("active_theme_id").apply()
+            } else {
+                prefs.edit().putString("active_theme_id", value).apply()
+            }
+        }
+
+    private fun safeThemeDirName(id: String): String {
+        val cleaned = id.lowercase()
+            .replace(Regex("[^a-z0-9._-]+"), "_")
+            .trim('_')
+        return cleaned.ifBlank { "theme_${id.hashCode().toUInt()}" }
     }
 
-    fun importThemeZip(stream: InputStream): Result<ThemePack> =
-        ThemePackParser.extractAndParseZip(stream, activeDir)
+    private fun migrateLegacyThemeIfNeeded() {
+        val legacyManifest = File(legacyActiveDir, "theme.json")
+        if (!legacyManifest.exists()) return
+        runCatching {
+            val parsed = ThemePackParser.parseThemeJson(legacyManifest.readText(), legacyActiveDir).getOrNull()
+                ?: return
+            val targetDir = File(themesRoot, safeThemeDirName(parsed.id))
+            if (!targetDir.exists()) {
+                targetDir.mkdirs()
+                legacyActiveDir.copyRecursively(targetDir, overwrite = true)
+            }
+            if (activeThemeId == null) {
+                activeThemeId = parsed.id
+            }
+            legacyActiveDir.deleteRecursively()
+        }
+    }
+
+    fun listThemes(): List<ThemePack> {
+        migrateLegacyThemeIfNeeded()
+        if (!themesRoot.exists()) return emptyList()
+        return themesRoot.listFiles()
+            .orEmpty()
+            .filter { it.isDirectory && !it.name.startsWith(".") }
+            .mapNotNull { dir ->
+                val manifest = File(dir, "theme.json")
+                if (!manifest.exists()) return@mapNotNull null
+                runCatching {
+                    ThemePackParser.parseThemeJson(manifest.readText(), dir).getOrNull()
+                }.getOrNull()
+            }
+            .sortedBy { it.name.lowercase() }
+    }
+
+    fun loadActiveTheme(): ThemePack {
+        migrateLegacyThemeIfNeeded()
+        val id = activeThemeId ?: return ThemePack.Default
+        return listThemes().firstOrNull { it.id == id } ?: ThemePack.Default
+    }
+
+    fun importThemeZip(stream: InputStream): Result<ThemePack> = runCatching {
+        migrateLegacyThemeIfNeeded()
+        themesRoot.mkdirs()
+        val tempDir = File(themesRoot, ".tmp_import_${System.currentTimeMillis()}")
+        try {
+            val parsed = ThemePackParser.extractAndParseZip(stream, tempDir).getOrThrow()
+            val targetDir = File(themesRoot, safeThemeDirName(parsed.id))
+            if (targetDir.exists()) targetDir.deleteRecursively()
+            targetDir.mkdirs()
+            tempDir.copyRecursively(targetDir, overwrite = true)
+            val manifest = File(targetDir, "theme.json")
+            val finalPack = ThemePackParser.parseThemeJson(manifest.readText(), targetDir).getOrThrow()
+            activeThemeId = finalPack.id
+            finalPack
+        } finally {
+            if (tempDir.exists()) tempDir.deleteRecursively()
+        }
+    }
+
+    fun selectTheme(themeId: String): ThemePack {
+        migrateLegacyThemeIfNeeded()
+        if (themeId == ThemePack.Default.id) {
+            activeThemeId = null
+            return ThemePack.Default
+        }
+        val match = listThemes().firstOrNull { it.id == themeId } ?: return ThemePack.Default
+        activeThemeId = match.id
+        return match
+    }
+
+    fun deleteTheme(themeId: String): ThemePack {
+        migrateLegacyThemeIfNeeded()
+        val dir = themesRoot.listFiles().orEmpty().firstOrNull { d ->
+            if (!d.isDirectory) return@firstOrNull false
+            val manifest = File(d, "theme.json")
+            if (!manifest.exists()) return@firstOrNull false
+            runCatching {
+                ThemePackParser.parseThemeJson(manifest.readText(), d).getOrNull()?.id == themeId
+            }.getOrDefault(false)
+        }
+        dir?.deleteRecursively()
+        if (activeThemeId == themeId) {
+            activeThemeId = null
+            return ThemePack.Default
+        }
+        return loadActiveTheme()
+    }
 
     fun resetToDefault() {
-        if (activeDir.exists()) activeDir.deleteRecursively()
+        migrateLegacyThemeIfNeeded()
+        activeThemeId = null
     }
 }
 
