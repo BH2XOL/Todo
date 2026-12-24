@@ -2,7 +2,9 @@ package com.bh2xol.todo.feature.todo
 
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -62,6 +65,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -71,10 +76,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.bh2xol.todo.core.i18n.LocalI18n
 import com.bh2xol.todo.core.i18n.tr
 import com.bh2xol.todo.core.model.OutlineNode
@@ -82,6 +94,8 @@ import com.bh2xol.todo.core.model.Priority
 import com.bh2xol.todo.core.model.TaskStatus
 import com.bh2xol.todo.core.model.TimeConstraintValidator
 import com.bh2xol.todo.core.model.TodoItem
+import com.bh2xol.todo.core.theme.LocalIsDarkTheme
+import com.bh2xol.todo.core.theme.LocalTodoThemePack
 import com.bh2xol.todo.core.theme.accessibleAccentColor
 import com.bh2xol.todo.core.ui.AppAlertDialog
 import com.bh2xol.todo.core.ui.AppDropdownMenu
@@ -90,6 +104,7 @@ import com.bh2xol.todo.core.ui.AppSpacing
 import com.bh2xol.todo.core.ui.AppTimeFormatter
 import com.bh2xol.todo.core.ui.LocalIsCompactPhone
 import com.bh2xol.todo.core.ui.cardSurfaceColor
+import com.bh2xol.todo.feature.assistant.MarkdownText
 import com.bh2xol.todo.feature.rail.PriorityFlagIcon
 import kotlinx.coroutines.delay
 
@@ -128,6 +143,7 @@ fun IdeaOutlinePane(
     onRemoveAttachment: (TodoItem, String) -> Unit,
     onToggleCompleteSubtask: (TodoItem) -> Unit = { onUpdateItem(it.toggleComplete()) },
     onMoveSubtask: (firstId: String, secondId: String) -> Unit = { _, _ -> },
+    onReorderSubtasks: (orderedIds: List<String>) -> Unit = { _ -> },
     onAddChildWithMeta: ((parentId: String, title: String, priority: Priority, tags: List<String>, startAtMillis: Long?, endAtMillis: Long?, isRangeMode: Boolean, reminderAtMillis: Long?, repeatRule: com.bh2xol.todo.core.model.RepeatRule) -> Unit)? = null,
     firstDayOfWeek: java.time.DayOfWeek = java.time.DayOfWeek.MONDAY,
     modifier: Modifier = Modifier,
@@ -205,6 +221,13 @@ fun IdeaOutlinePane(
     var showNewChildDatePicker by remember { mutableStateOf(false) }
     var editingSubtask by remember { mutableStateOf<TodoItem?>(null) }
     var editingSubtaskTitle by remember { mutableStateOf("") }
+    var editingSubtaskNote by remember { mutableStateOf("") }
+    var editingSubtaskNotePreview by remember { mutableStateOf(false) }
+    var notePreviewMode by remember(rootItem.id) { mutableStateOf(false) }
+    var draggingSubtaskId by remember { mutableStateOf<String?>(null) }
+    var dragAccumulatedY by remember { mutableFloatStateOf(0f) }
+    val rowCentersById = remember { mutableStateMapOf<String, Float>() }
+    val haptics = LocalHapticFeedback.current
 
     val compactPhone = LocalIsCompactPhone.current || isCompactPhone
     val horizontalPad = if (compactPhone) AppSpacing.pagePadPhone else AppSpacing.pagePadPad
@@ -684,36 +707,81 @@ fun IdeaOutlinePane(
                     }
                 }
 
-                // Borderless calm note editor
+                // Borderless calm note editor with Markdown preview toggle (supports tables & checklists)
                 item(key = "doc_note") {
                     val noteStyle = MaterialTheme.typography.bodyLarge.copy(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    BasicTextField(
-                        value = noteDraft,
-                        onValueChange = { noteDraft = it },
-                        textStyle = noteStyle,
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = if (rootItem.isNoteMode) 220.dp else 72.dp),
-                        decorationBox = { innerTextField ->
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                if (noteDraft.isEmpty()) {
-                                    Text(
-                                        text = if (rootItem.isNoteMode) {
-                                            tr("todo.note_placeholder", "写下正文内容...")
-                                        } else {
-                                            tr("todo.remark_placeholder", "添加备注...")
-                                        },
-                                        style = noteStyle,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                    ) {
+                        if (noteDraft.isNotBlank() || rootItem.isNoteMode) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (rootItem.isNoteMode) {
+                                        tr("todo.note_label", "正文")
+                                    } else {
+                                        tr("todo.remark_label", "备注")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                )
+                                NoteModeTogglePill(
+                                    isPreview = notePreviewMode,
+                                    onToggle = { notePreviewMode = it },
+                                )
+                            }
+                        }
+                        if (notePreviewMode && noteDraft.isNotBlank()) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = if (rootItem.isNoteMode) 160.dp else 56.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { notePreviewMode = false },
+                                shape = RoundedCornerShape(10.dp),
+                                color = cardBg.copy(alpha = 0.65f),
+                            ) {
+                                Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                    MarkdownText(
+                                        markdown = noteDraft,
+                                        textColor = MaterialTheme.colorScheme.onSurface,
                                     )
                                 }
-                                innerTextField()
                             }
-                        },
-                    )
+                        } else {
+                            BasicTextField(
+                                value = noteDraft,
+                                onValueChange = { noteDraft = it },
+                                textStyle = noteStyle,
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = if (rootItem.isNoteMode) 220.dp else 72.dp),
+                                decorationBox = { innerTextField ->
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        if (noteDraft.isEmpty()) {
+                                            Text(
+                                                text = if (rootItem.isNoteMode) {
+                                                    tr("todo.note_placeholder", "写下正文内容...")
+                                                } else {
+                                                    tr("todo.remark_placeholder", "添加备注（支持 Markdown 表格）...")
+                                                },
+                                                style = noteStyle,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                            )
+                                        }
+                                        innerTextField()
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
 
                 // Real attachments section
@@ -808,15 +876,78 @@ fun IdeaOutlinePane(
                             null
                         }
 
+                        val isDraggingThis = draggingSubtaskId == node.item.id
+                        val canDrag = siblings.count { canSwapVisualOrder(it.item, node.item) } > 1
+
                         OutlineNodeRow(
                             node = node,
                             isCompactPhone = compactPhone,
                             use24Hour = use24Hour,
                             accentColor = rootAccent,
+                            isDragging = isDraggingThis,
+                            dragOffsetY = if (isDraggingThis) dragAccumulatedY else 0f,
+                            canDragReorder = canDrag,
+                            onRowCenterY = { centerY -> rowCentersById[node.item.id] = centerY },
+                            onDragStart = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                draggingSubtaskId = node.item.id
+                                dragAccumulatedY = 0f
+                            },
+                            onDragDeltaY = { dy ->
+                                if (draggingSubtaskId == node.item.id) {
+                                    dragAccumulatedY += dy
+                                }
+                            },
+                            onDragEnd = {
+                                val activeId = draggingSubtaskId
+                                val totalDelta = dragAccumulatedY
+                                draggingSubtaskId = null
+                                dragAccumulatedY = 0f
+                                if (activeId != node.item.id) return@OutlineNodeRow
+                                val draggedCenter = rowCentersById[node.item.id] ?: return@OutlineNodeRow
+                                val dropCenter = draggedCenter + totalDelta
+                                val eligibleSiblings = siblings.filter { canSwapVisualOrder(it.item, node.item) }
+                                if (eligibleSiblings.size <= 1) return@OutlineNodeRow
+
+                                val orderedIds = siblings.map { it.item.id }.toMutableList()
+                                val fromFullIdx = orderedIds.indexOf(node.item.id)
+                                if (fromFullIdx < 0) return@OutlineNodeRow
+
+                                val eligiblePositions = eligibleSiblings.map { s ->
+                                    val center = rowCentersById[s.item.id] ?: Float.MAX_VALUE
+                                    s.item.id to center
+                                }.sortedBy { it.second }
+                                val withoutSelf = eligiblePositions.filter { it.first != node.item.id }
+                                val targetEligibleSlot = withoutSelf.count { dropCenter > it.second }
+                                val targetSiblingId = if (targetEligibleSlot < withoutSelf.size) {
+                                    withoutSelf[targetEligibleSlot].first
+                                } else {
+                                    withoutSelf.lastOrNull()?.first
+                                }
+                                if (targetSiblingId == null) return@OutlineNodeRow
+
+                                orderedIds.removeAt(fromFullIdx)
+                                val anchorIdx = orderedIds.indexOf(targetSiblingId)
+                                val insertIdx = if (targetEligibleSlot >= withoutSelf.size) {
+                                    (anchorIdx + 1).coerceAtMost(orderedIds.size)
+                                } else {
+                                    anchorIdx.coerceAtLeast(0)
+                                }
+                                orderedIds.add(insertIdx, node.item.id)
+                                if (orderedIds != siblings.map { it.item.id }) {
+                                    onReorderSubtasks(orderedIds)
+                                }
+                            },
+                            onDragCancel = {
+                                draggingSubtaskId = null
+                                dragAccumulatedY = 0f
+                            },
                             onToggle = { onToggleCompleteSubtask(node.item) },
                             onEditTitle = {
                                 editingSubtask = node.item
                                 editingSubtaskTitle = node.item.title
+                                editingSubtaskNote = node.item.note
+                                editingSubtaskNotePreview = false
                             },
                             onAddSubChild = { newChildForParentId = node.item.id },
                             onPickDate = { onPickDateFor(node.item) },
@@ -1031,37 +1162,95 @@ fun IdeaOutlinePane(
         )
     }
 
-    // Edit subtask title dialog
+    // Edit subtask title & note dialog (with Markdown preview)
     editingSubtask?.let { target ->
         AppAlertDialog(
             onDismissRequest = {
                 editingSubtask = null
                 editingSubtaskTitle = ""
+                editingSubtaskNote = ""
+                editingSubtaskNotePreview = false
             },
             title = { Text(tr("todo.edit_subtask", "编辑子任务")) },
             text = {
-                OutlinedTextField(
-                    value = editingSubtaskTitle,
-                    onValueChange = { editingSubtaskTitle = it },
-                    placeholder = { Text(tr("todo.subtask_placeholder", "输入子任务内容")) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
+                    OutlinedTextField(
+                        value = editingSubtaskTitle,
+                        onValueChange = { editingSubtaskTitle = it },
+                        label = { Text(tr("todo.title", "标题")) },
+                        placeholder = { Text(tr("todo.subtask_placeholder", "输入子任务内容")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = tr("todo.remark_label", "备注"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        NoteModeTogglePill(
+                            isPreview = editingSubtaskNotePreview,
+                            onToggle = { editingSubtaskNotePreview = it },
+                        )
+                    }
+                    if (editingSubtaskNotePreview) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 96.dp, max = 260.dp)
+                                .clickable { editingSubtaskNotePreview = false },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Box(modifier = Modifier.padding(10.dp)) {
+                                if (editingSubtaskNote.isBlank()) {
+                                    Text(
+                                        text = "暂无备注内容",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    )
+                                } else {
+                                    MarkdownText(
+                                        markdown = editingSubtaskNote,
+                                        textColor = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = editingSubtaskNote,
+                            onValueChange = { editingSubtaskNote = it },
+                            placeholder = { Text("添加备注（支持 Markdown 表格与待办）...") },
+                            minLines = 3,
+                            maxLines = 8,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val trimmed = editingSubtaskTitle.trim()
-                        if (trimmed.isNotEmpty() && trimmed != target.title) {
+                        val trimmedTitle = editingSubtaskTitle.trim().ifEmpty { target.title }
+                        val updatedNote = editingSubtaskNote
+                        if (trimmedTitle != target.title || updatedNote != target.note) {
                             onUpdateItem(
                                 target.copy(
-                                    title = trimmed,
+                                    title = trimmedTitle,
+                                    note = updatedNote,
                                     updatedAtMillis = System.currentTimeMillis(),
                                 ),
                             )
                         }
                         editingSubtask = null
                         editingSubtaskTitle = ""
+                        editingSubtaskNote = ""
+                        editingSubtaskNotePreview = false
                     },
                 ) {
                     Text(tr("action.save", "保存"))
@@ -1072,6 +1261,8 @@ fun IdeaOutlinePane(
                     onClick = {
                         editingSubtask = null
                         editingSubtaskTitle = ""
+                        editingSubtaskNote = ""
+                        editingSubtaskNotePreview = false
                     },
                 ) {
                     Text(tr("action.cancel", "取消"))
@@ -1201,11 +1392,57 @@ private fun AttachmentChip(
 }
 
 @Composable
+private fun NoteModeTogglePill(
+    isPreview: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        listOf(false to "编辑", true to "预览").forEach { (preview, label) ->
+            val selected = isPreview == preview
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                    )
+                    .clickable { onToggle(preview) }
+                    .padding(horizontal = 9.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun OutlineNodeRow(
     node: OutlineNode,
     isCompactPhone: Boolean,
     use24Hour: Boolean,
     accentColor: Color,
+    isDragging: Boolean,
+    dragOffsetY: Float,
+    canDragReorder: Boolean,
+    onRowCenterY: (Float) -> Unit,
+    onDragStart: () -> Unit,
+    onDragDeltaY: (Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
     onToggle: () -> Unit,
     onEditTitle: () -> Unit,
     onAddSubChild: () -> Unit,
@@ -1221,18 +1458,88 @@ private fun OutlineNodeRow(
     val isEnglish = LocalI18n.current.pack?.locale?.startsWith("en", ignoreCase = true) == true
     val moveUpLabel = tr("todo.move_up", if (isEnglish) "Move up" else "上移")
     val moveDownLabel = tr("todo.move_down", if (isEnglish) "Move down" else "下移")
-    val priorityLabel = tr("todo.priority", if (isEnglish) "Priority" else "优先级")
     val indentDp = (minOf(node.depth, 3) * (if (isCompactPhone) 12 else 18)).dp
+
+    val pack = LocalTodoThemePack.current
+    val isDark = LocalIsDarkTheme.current
+    val palette = if (isDark) pack.dark else pack.light
+    val priorityColor: Color? = when (item.priority) {
+        Priority.HIGH -> Color(palette.quadrantHigh)
+        Priority.MEDIUM -> Color(palette.quadrantMedium)
+        Priority.LOW -> Color(palette.quadrantLow)
+        Priority.NONE -> null
+    }
+    val baseCard = cardSurfaceColor()
+    val rowBg = if (!isDone && priorityColor != null) {
+        val washAlpha = if (isDark) 0.11f else 0.055f
+        Color(
+            red = baseCard.red * (1f - washAlpha) + priorityColor.red * washAlpha,
+            green = baseCard.green * (1f - washAlpha) + priorityColor.green * washAlpha,
+            blue = baseCard.blue * (1f - washAlpha) + priorityColor.blue * washAlpha,
+            alpha = baseCard.alpha,
+        )
+    } else {
+        baseCard
+    }
+    val labelTint = if (!isDone && priorityColor != null) priorityColor else accentColor
+
+    val dragModifier = if (canDragReorder) {
+        Modifier.pointerInput(item.id) {
+            detectDragGesturesAfterLongPress(
+                onDragStart = { onDragStart() },
+                onDragEnd = { onDragEnd() },
+                onDragCancel = { onDragCancel() },
+                onDrag = { change, dragAmount ->
+                    change.consume()
+                    onDragDeltaY(dragAmount.y)
+                },
+            )
+        }
+    } else {
+        Modifier
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = indentDp)
+            .zIndex(if (isDragging) 1f else 0f)
+            .onGloballyPositioned { coords ->
+                val bounds = coords.boundsInRoot()
+                onRowCenterY(bounds.top + bounds.height * 0.5f)
+            }
+            .graphicsLayer {
+                translationY = dragOffsetY
+                scaleX = if (isDragging) 1.015f else 1f
+                scaleY = if (isDragging) 1.015f else 1f
+                shadowElevation = if (isDragging) 12f else 0f
+            }
             .clip(RoundedCornerShape(10.dp))
-            .background(cardSurfaceColor())
-            .padding(start = 2.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            .background(rowBg)
+            .then(
+                if (isDragging) {
+                    Modifier.border(
+                        width = 1.2.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(10.dp),
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .then(dragModifier)
+            .padding(start = if (!isDone && priorityColor != null) 0.dp else 2.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (!isDone && priorityColor != null) {
+            Box(
+                modifier = Modifier
+                    .width(3.5.dp)
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                    .background(priorityColor),
+            )
+        }
         Checkbox(
             checked = isDone,
             onCheckedChange = { onToggle() },
@@ -1241,7 +1548,8 @@ private fun OutlineNodeRow(
         Text(
             text = node.numberLabel,
             style = MaterialTheme.typography.labelSmall,
-            color = accentColor,
+            fontWeight = if (!isDone && priorityColor != null) FontWeight.SemiBold else FontWeight.Normal,
+            color = labelTint,
             modifier = Modifier.padding(end = 6.dp),
         )
         Column(
@@ -1264,28 +1572,39 @@ private fun OutlineNodeRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (item.startAtMillis != null || item.endAtMillis != null) {
-                Text(
-                    text = formatRangeSummary(item = item, use24Hour = use24Hour, emptyLabel = ""),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            val hasDate = item.startAtMillis != null || item.endAtMillis != null
+            val hasNote = item.note.isNotBlank()
+            if (hasDate || hasNote) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (hasDate) {
+                        Text(
+                            text = formatRangeSummary(item = item, use24Hour = use24Hour, emptyLabel = ""),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                    if (hasNote) {
+                        Icon(
+                            imageVector = Icons.Outlined.Description,
+                            contentDescription = "含备注",
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                }
             }
         }
-        if (isCompactPhone) {
-            if (item.priority != Priority.NONE) {
-                PriorityFlagIcon(
-                    priority = item.priority,
-                    size = 14.dp,
-                    modifier = Modifier.padding(end = 2.dp),
-                )
-            }
-        } else {
-            IconButton(onClick = onCyclePriority, modifier = Modifier.size(30.dp)) {
-                PriorityFlagIcon(priority = item.priority, size = 15.dp)
-            }
+        // Single priority flag indicator (click to cycle priority)
+        IconButton(onClick = onCyclePriority, modifier = Modifier.size(if (isCompactPhone) 28.dp else 30.dp)) {
+            PriorityFlagIcon(priority = item.priority, size = if (isCompactPhone) 14.dp else 15.dp)
+        }
+        if (!isCompactPhone) {
             IconButton(onClick = onPickDate, modifier = Modifier.size(30.dp)) {
                 Icon(
                     imageVector = Icons.Default.DateRange,
@@ -1296,6 +1615,14 @@ private fun OutlineNodeRow(
                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                     },
                     modifier = Modifier.size(15.dp),
+                )
+            }
+            if (canDragReorder) {
+                Icon(
+                    imageVector = Icons.Rounded.DragIndicator,
+                    contentDescription = "长按拖动排序",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
@@ -1315,15 +1642,21 @@ private fun OutlineNodeRow(
                 expanded = showRowMenu,
                 onDismissRequest = { showRowMenu = false },
             ) {
+                DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Description,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    text = { Text(tr("todo.edit_subtask", "编辑标题与备注")) },
+                    onClick = {
+                        showRowMenu = false
+                        onEditTitle()
+                    },
+                )
                 if (isCompactPhone) {
-                    DropdownMenuItem(
-                        leadingIcon = { PriorityFlagIcon(priority = item.priority, size = 18.dp) },
-                        text = { Text(priorityLabel) },
-                        onClick = {
-                            showRowMenu = false
-                            onCyclePriority()
-                        },
-                    )
                     DropdownMenuItem(
                         leadingIcon = {
                             Icon(
@@ -1416,8 +1749,7 @@ private fun OutlineNodeRow(
 
 private fun canSwapVisualOrder(a: TodoItem, b: TodoItem): Boolean =
     a.status.isDoneOrAbandoned == b.status.isDoneOrAbandoned &&
-        a.isPinned == b.isPinned &&
-        a.priority == b.priority
+        a.isPinned == b.isPinned
 
 private fun formatRangeSummary(
     item: TodoItem,

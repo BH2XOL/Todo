@@ -181,6 +181,23 @@ class TimeConstraintValidatorTest {
     }
 
     @Test
+    fun `sortSubtasks allows cross-priority custom order once sortOrder is assigned`() {
+        val root = item(id = "root")
+        // Initial all-zero sortOrder falls back to priority desc
+        val pLow0 = item(id = "low", parentId = "root", sortOrder = 0, priority = Priority.LOW)
+        val pHigh0 = item(id = "high", parentId = "root", sortOrder = 0, priority = Priority.HIGH)
+        val initial = TimeConstraintValidator.buildOutline("root", listOf(root, pLow0, pHigh0))
+        assertEquals(listOf("high", "low"), initial.map { it.item.id })
+
+        // After user drags low above high (sortOrder = 0, 1), custom order wins across priorities
+        val reordered = TimeConstraintValidator.buildOutline(
+            "root",
+            listOf(root, pLow0.copy(sortOrder = 0), pHigh0.copy(sortOrder = 1)),
+        )
+        assertEquals(listOf("low", "high"), reordered.map { it.item.id })
+    }
+
+    @Test
     fun `swapping grandchild sortOrder updates nested outline numbering cleanly`() {
         val root = item(id = "root")
         val child = item(id = "c1", parentId = "root", sortOrder = 0)

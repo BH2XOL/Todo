@@ -234,12 +234,15 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
         if (first.parentId != second.parentId) return
         if (first.parentId == null && first.folderId != second.folderId) return
 
-        val siblings = TimeConstraintValidator.sortByPriority(
-            all.filter {
-                it.parentId == first.parentId &&
-                    (first.parentId != null || it.folderId == first.folderId)
-            }
-        ).toMutableList()
+        val siblings = if (first.parentId != null) {
+            TimeConstraintValidator.sortSubtasks(
+                all.filter { it.parentId == first.parentId }
+            ).toMutableList()
+        } else {
+            TimeConstraintValidator.sortByPriority(
+                all.filter { it.parentId == null && it.folderId == first.folderId }
+            ).toMutableList()
+        }
 
         val idxA = siblings.indexOfFirst { it.id == firstId }
         val idxB = siblings.indexOfFirst { it.id == secondId }

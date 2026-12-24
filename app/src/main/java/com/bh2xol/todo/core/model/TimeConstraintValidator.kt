@@ -130,6 +130,35 @@ object TimeConstraintValidator {
                 .thenBy { it.createdAtMillis }
         )
 
+    /**
+     * Sort sibling subtasks. Keeps active before done/abandoned and pinned first.
+     * Within each group, if the user has explicitly assigned custom `sortOrder` values
+     * (any non-zero value), respect `sortOrder` across priorities; otherwise fall back to priority.
+     */
+    fun sortSubtasks(items: List<TodoItem>): List<TodoItem> {
+        if (items.size <= 1) return items
+        return items
+            .groupBy { it.status.isDoneOrAbandoned to it.isPinned }
+            .entries
+            .sortedWith(compareBy<Map.Entry<Pair<Boolean, Boolean>, List<TodoItem>>> { it.key.first }.thenByDescending { it.key.second })
+            .flatMap { (_, group) ->
+                val hasCustomOrder = group.any { it.sortOrder != 0 }
+                if (hasCustomOrder) {
+                    group.sortedWith(
+                        compareBy<TodoItem> { it.sortOrder }
+                            .thenByDescending { it.priority.rank }
+                            .thenBy { it.createdAtMillis }
+                    )
+                } else {
+                    group.sortedWith(
+                        compareByDescending<TodoItem> { it.priority.rank }
+                            .thenBy { it.sortOrder }
+                            .thenBy { it.createdAtMillis }
+                    )
+                }
+            }
+    }
+
     /** Build flattened hierarchical outline nodes ("1", "1.1", "1.2", "2") under [rootId]. */
     fun buildOutline(rootId: String, allItems: List<TodoItem>): List<OutlineNode> {
         val byParent = allItems.groupBy { it.parentId }
@@ -137,7 +166,7 @@ object TimeConstraintValidator {
         val visited = HashSet<String>()
 
         fun walk(parentId: String, prefix: String, depth: Int) {
-            val children = sortByPriority(byParent[parentId].orEmpty())
+            val children = sortSubtasks(byParent[parentId].orEmpty())
             children.forEachIndexed { idx, child ->
                 if (!visited.add(child.id)) return@forEachIndexed
                 val label = if (prefix.isEmpty()) "${idx + 1}" else "$prefix.${idx + 1}"

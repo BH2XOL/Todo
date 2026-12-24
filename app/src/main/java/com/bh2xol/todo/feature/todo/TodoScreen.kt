@@ -1100,6 +1100,10 @@ fun TodoWorkspaceContent(
                         repository.swapSubtaskSortOrder(firstId, secondId)
                         onItemsChanged()
                     },
+                    onReorderSubtasks = { orderedIds ->
+                        repository.reorderSubtasks(orderedIds)
+                        onItemsChanged()
+                    },
                     onAddChildWithMeta = { parentId, title, priority, tags, startMs, endMs, isRange, reminderMs, repeat ->
                         val parent = allItems.firstOrNull { it.id == parentId }
                         val child = TodoItem(
