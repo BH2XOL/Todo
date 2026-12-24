@@ -536,4 +536,61 @@ class CalendarProjectionTest {
         assertEquals("父任务", blocks.getValue("c1").parentTitle)
         assertNull(blocks.getValue("c_orphan").parentTitle)
     }
+
+    @Test
+    fun `sequential short tasks keep exact end time and stay in a single column`() {
+        val parent = TodoItem(
+            id = "p_eve",
+            folderId = TodoFolder.ID_INBOX,
+            title = "晚间清单",
+            colorHex = 0xFF0B57D0,
+            startAtMillis = millis(2026, 12, 24, 20, 0),
+            endAtMillis = millis(2026, 12, 24, 23, 30),
+        )
+        val specs = listOf(
+            Triple("s1", 20 to 30, 20 to 40),
+            Triple("s2", 20 to 40, 20 to 55),
+            Triple("s3", 20 to 55, 21 to 15),
+            Triple("s4", 21 to 15, 21 to 40),
+            Triple("s5", 21 to 40, 21 to 50),
+        )
+        val children = specs.map { (id, start, end) ->
+            TodoItem(
+                id = id,
+                folderId = TodoFolder.ID_INBOX,
+                parentId = "p_eve",
+                title = id,
+                startAtMillis = millis(2026, 12, 24, start.first, start.second),
+                endAtMillis = millis(2026, 12, 24, end.first, end.second),
+            )
+        }
+
+        val blocks = CalendarProjection.childBlocksForWeek(
+            weekStart = LocalDate.of(2026, 12, 21),
+            allItems = listOf(parent) + children,
+            zone = zone,
+        ).associateBy { it.childItem.id }
+
+        specs.forEach { (id, start, end) ->
+            val b = blocks.getValue(id)
+            assertEquals("Expected single column for $id", 1, b.columnCount)
+            assertEquals(0, b.columnIndex)
+            assertEquals(start.first * 60 + start.second, b.startMinuteOfDay)
+            assertEquals(end.first * 60 + end.second, b.endMinuteOfDay)
+        }
+
+        val schedule = CalendarProjection.buildWeekSchedule(
+            weekStart = LocalDate.of(2026, 12, 21),
+            allItems = listOf(parent) + children,
+            zone = zone,
+        )
+        val timedById = schedule.timedBlocks.associateBy { it.childItem.id }
+        specs.forEach { (id, start, end) ->
+            val b = timedById.getValue(id)
+            assertEquals("Expected single column in buildWeekSchedule for $id", 1, b.columnCount)
+            assertEquals(0, b.columnIndex)
+            assertEquals(start.first * 60 + start.second, b.startMinuteOfDay)
+            assertEquals(end.first * 60 + end.second, b.endMinuteOfDay)
+        }
+    }
 }

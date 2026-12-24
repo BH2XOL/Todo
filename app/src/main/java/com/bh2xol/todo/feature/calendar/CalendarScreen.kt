@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -50,6 +51,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -2086,7 +2088,10 @@ private fun WeekScheduleView(
         val now = LocalTime.now()
         now.hour * 60 + now.minute
     }
-    val hourHeight = if (isCompactPhone) 48.dp else 54.dp
+    val baseHourHeight = if (isCompactPhone) 54f else 68f
+    var hourHeightDp by remember { mutableFloatStateOf(baseHourHeight) }
+    val zoomSteps = remember { listOf(48f, 68f, 96f, 128f, 160f) }
+    val hourHeight = hourHeightDp.dp
     val timeAxisWidth = if (isCompactPhone) 44.dp else 50.dp
     val dayColumnWidth = 96.dp
     val scrollState = rememberScrollState()
@@ -2148,11 +2153,15 @@ private fun WeekScheduleView(
 
             HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
 
-            // 24h vertical grid for single-day and cross-day timed tasks
-            Row(
+            // 24h vertical grid for single-day and cross-day timed tasks + floating zoom controls
+            Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
+                    .fillMaxWidth(),
+            ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
                     .onGloballyPositioned { gridViewportCoords = it }
                     .verticalScroll(scrollState, enabled = !scrollLocked),
             ) {
@@ -2253,7 +2262,11 @@ private fun WeekScheduleView(
                         }
                     }
 
-                    // Timed task blocks (vertical per day; cross-day blocks connect top/bottom across days)
+                    // Timed task blocks (vertical per day; true-duration placement avoids false overlaps)
+                    val blocksByDayCol = remember(blocks) {
+                        blocks.groupBy { it.date to it.columnIndex }
+                            .mapValues { (_, list) -> list.sortedBy { it.startMinuteOfDay } }
+                    }
                     blocks.forEach { block ->
                         val dayIdx = ChronoUnit.DAYS.between(weekStart, block.date).toInt().coerceIn(0, 6)
                         val laneCount = block.columnCount.coerceAtLeast(1)
@@ -2261,8 +2274,16 @@ private fun WeekScheduleView(
                         val laneWidth = colWidth / laneCount
                         val xOffset = colWidth * dayIdx + laneWidth * laneIndex
                         val topDp = hourHeight * (block.startMinuteOfDay / 60f)
-                        val heightDp = (hourHeight * ((block.endMinuteOfDay - block.startMinuteOfDay) / 60f))
-                            .coerceAtLeast(24.dp)
+                        val rawHeightDp = hourHeight * ((block.endMinuteOfDay - block.startMinuteOfDay) / 60f)
+                        val nextInCol = blocksByDayCol[block.date to block.columnIndex]
+                            ?.firstOrNull { it.startMinuteOfDay >= block.endMinuteOfDay && it.childItem.id != block.childItem.id }
+                        val maxHeightBeforeNext = if (nextInCol != null) {
+                            hourHeight * ((nextInCol.startMinuteOfDay - block.startMinuteOfDay) / 60f)
+                        } else {
+                            Dp.Infinity
+                        }
+                        val minVisual = 16.dp.coerceAtMost(maxHeightBeforeNext.coerceAtLeast(10.dp))
+                        val heightDp = rawHeightDp.coerceAtLeast(minVisual)
 
                         DraggableTimedBlock(
                             block = block,
@@ -2278,6 +2299,60 @@ private fun WeekScheduleView(
                         )
                     }
                 }
+            }
+
+            // Compact bottom-end time-axis zoom control for dense short tasks
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(AppSpacing.sm),
+                shape = RoundedCornerShape(50),
+                color = surfaceColor.copy(alpha = 0.92f),
+                shadowElevation = 2.dp,
+                border = BorderStroke(0.5.dp, dividerColor),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                ) {
+                    IconButton(
+                        onClick = {
+                            val prev = zoomSteps.lastOrNull { it < hourHeightDp - 1f } ?: zoomSteps.first()
+                            hourHeightDp = prev
+                        },
+                        enabled = hourHeightDp > zoomSteps.first() + 1f,
+                        modifier = Modifier.size(26.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = "Zoom out",
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    val zoomPercent = ((hourHeightDp / baseHourHeight) * 100f).toInt()
+                    Text(
+                        text = "${zoomPercent}%",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 2.dp),
+                    )
+                    IconButton(
+                        onClick = {
+                            val next = zoomSteps.firstOrNull { it > hourHeightDp + 1f } ?: zoomSteps.last()
+                            hourHeightDp = next
+                        },
+                        enabled = hourHeightDp < zoomSteps.last() - 1f,
+                        modifier = Modifier.size(26.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Zoom in",
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
             }
         }
     }
@@ -2299,13 +2374,15 @@ private fun DraggableTimedBlock(
     val controller = LocalCalendarDragController.current
     val faded = controller?.isFaded(block.childItem.id) == true
     val accent = accessibleAccentColor(block.colorHex)
+    val isCompactBlock = heightDp < 28.dp
+    val corner = if (isCompactBlock) 4.dp else 6.dp
     val shape = RoundedCornerShape(
-        topStart = if (block.continuesFromPrevDay) 0.dp else 6.dp,
-        topEnd = if (block.continuesFromPrevDay) 0.dp else 6.dp,
-        bottomStart = if (block.continuesToNextDay) 0.dp else 6.dp,
-        bottomEnd = if (block.continuesToNextDay) 0.dp else 6.dp,
+        topStart = if (block.continuesFromPrevDay) 0.dp else corner,
+        topEnd = if (block.continuesFromPrevDay) 0.dp else corner,
+        bottomStart = if (block.continuesToNextDay) 0.dp else corner,
+        bottomEnd = if (block.continuesToNextDay) 0.dp else corner,
     )
-    val showTwoLines = heightDp >= 36.dp && widthDp >= 52.dp && !block.parentTitle.isNullOrBlank()
+    val showTwoLines = heightDp >= 40.dp && widthDp >= 52.dp && !block.parentTitle.isNullOrBlank()
 
     val dragModifier = rememberCalendarDragModifier(
         spec = CalendarDragSpec(
@@ -2316,14 +2393,14 @@ private fun DraggableTimedBlock(
             allowResizeEnd = block.childItem.startAtMillis != null && !block.continuesToNextDay,
             colWidthPx = dayColWidthPx,
             rowHeightPx = hourHeightPx,
-            minExtentPx = hourHeightPx * CalendarDragMath.MIN_TIMED_DURATION_MINUTES / 60f,
+            minExtentPx = hourHeightPx * 15f / 60f,
             accent = accent,
             title = block.childItem.title,
             subtitle = block.parentTitle,
             zone = zone,
             clipRectProvider = clipRectProvider,
         ),
-        edgeHotZone = TIMED_EDGE_HOT_ZONE,
+        edgeHotZone = if (isCompactBlock) 6.dp else TIMED_EDGE_HOT_ZONE,
         onTap = onInspect,
     )
 
@@ -2336,51 +2413,31 @@ private fun DraggableTimedBlock(
             .padding(
                 start = 1.5.dp,
                 end = 1.5.dp,
-                top = if (block.continuesFromPrevDay) 0.dp else 1.dp,
-                bottom = if (block.continuesToNextDay) 0.dp else 1.dp,
+                top = if (block.continuesFromPrevDay) 0.dp else 0.5.dp,
+                bottom = if (block.continuesToNextDay) 0.dp else 0.5.dp,
             )
             .graphicsLayer { alpha = if (faded) 0.3f else 1f }
             .clip(shape)
             .background(accent.copy(alpha = 0.16f))
-            .border(0.9.dp, accent.copy(alpha = 0.52f), shape),
+            .border(0.8.dp, accent.copy(alpha = 0.52f), shape),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 3.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
-            if (showTwoLines) {
+        if (isCompactBlock) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
                 Text(
-                    text = block.parentTitle.orEmpty(),
-                    fontSize = 9.sp,
-                    lineHeight = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    text = block.childItem.title,
+                    fontSize = if (heightDp < 16.dp) 8.5.sp else 9.5.sp,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        lineHeight = 10.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = block.childItem.title,
-                    fontSize = 10.5.sp,
-                    lineHeight = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    textDecoration = if (block.childItem.status == TaskStatus.COMPLETED) {
-                        TextDecoration.LineThrough
-                    } else {
-                        TextDecoration.None
-                    },
-                )
-            } else {
-                Text(
-                    text = block.childItem.title,
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textDecoration = if (block.childItem.status == TaskStatus.COMPLETED) {
                         TextDecoration.LineThrough
@@ -2389,19 +2446,66 @@ private fun DraggableTimedBlock(
                     },
                 )
             }
-        }
-
-        // Visible bottom grip hinting the resize hot zone (only on the final segment)
-        if (!block.continuesToNextDay) {
-            Box(
+        } else {
+            Column(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 2.dp)
-                    .width(14.dp)
-                    .height(2.5.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.45f)),
-            )
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                if (showTwoLines) {
+                    Text(
+                        text = block.parentTitle.orEmpty(),
+                        fontSize = 9.sp,
+                        lineHeight = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = block.childItem.title,
+                        fontSize = 10.5.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textDecoration = if (block.childItem.status == TaskStatus.COMPLETED) {
+                            TextDecoration.LineThrough
+                        } else {
+                            TextDecoration.None
+                        },
+                    )
+                } else {
+                    Text(
+                        text = block.childItem.title,
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textDecoration = if (block.childItem.status == TaskStatus.COMPLETED) {
+                            TextDecoration.LineThrough
+                        } else {
+                            TextDecoration.None
+                        },
+                    )
+                }
+            }
+
+            // Visible bottom grip hinting the resize hot zone (only on taller final segments)
+            if (!block.continuesToNextDay) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 2.dp)
+                        .width(14.dp)
+                        .height(2.5.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.45f)),
+                )
+            }
         }
     }
 }

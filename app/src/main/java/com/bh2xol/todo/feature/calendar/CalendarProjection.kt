@@ -221,7 +221,11 @@ object CalendarProjection {
                 } else {
                     24 * 60
                 }
-                val endMin = maxOf(startMin + 30, endMinRaw).coerceAtMost(24 * 60)
+                val endMin = if (endMinRaw > startMin) {
+                    endMinRaw.coerceAtMost(24 * 60)
+                } else {
+                    (startMin + 15).coerceAtMost(24 * 60)
+                }
 
                 rawBlocks.add(
                     WeekChildBlock(
@@ -295,7 +299,11 @@ object CalendarProjection {
                     val eZdt = Instant.ofEpochMilli(item.endAtMillis ?: startMillis).atZone(zone)
                     val startMin = sZdt.toLocalTime().toMinuteOfDay()
                     val endMinRaw = eZdt.toLocalTime().toMinuteOfDay()
-                    val endMin = maxOf(startMin + 30, endMinRaw).coerceAtMost(24 * 60)
+                    val endMin = if (endMinRaw > startMin) {
+                        endMinRaw.coerceAtMost(24 * 60)
+                    } else {
+                        (startMin + 15).coerceAtMost(24 * 60)
+                    }
                     rawTimed.add(
                         WeekChildBlock(
                             childItem = item,
