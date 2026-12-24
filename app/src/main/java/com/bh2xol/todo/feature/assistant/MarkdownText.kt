@@ -1,16 +1,19 @@
 package com.bh2xol.todo.feature.assistant
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -28,24 +31,33 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private sealed interface MdBlock {
+internal enum class MdTableAlign { START, CENTER, END }
+
+internal sealed interface MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock
     data class Paragraph(val text: String) : MdBlock
     data class CodeBlock(val language: String, val code: String) : MdBlock
     data class BulletItem(val indent: Int, val text: String) : MdBlock
+    data class CheckItem(val indent: Int, val checked: Boolean, val text: String) : MdBlock
     data class NumberedItem(val marker: String, val indent: Int, val text: String) : MdBlock
     data class Quote(val text: String) : MdBlock
+    data class Table(
+        val headers: List<String>,
+        val alignments: List<MdTableAlign>,
+        val rows: List<List<String>>,
+    ) : MdBlock
     data object Divider : MdBlock
 }
 
 /**
- * Lightweight pure-Compose Markdown renderer for AI assistant replies
+ * Lightweight pure-Compose Markdown renderer for AI assistant replies and task notes
  * (headings, bold, italic, strikethrough, inline code, fenced code blocks,
- * bullet/numbered lists, blockquotes, and horizontal rules).
+ * bullet/numbered/checklist lists, GFM tables, blockquotes, and horizontal rules).
  */
 @Composable
 fun MarkdownText(
@@ -57,6 +69,9 @@ fun MarkdownText(
     val primaryColor = MaterialTheme.colorScheme.primary
     val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f)
     val mutedColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+    val headerBg = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f)
+    val zebraBg = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f)
 
     Column(
         modifier = modifier,
@@ -133,6 +148,30 @@ fun MarkdownText(
                         )
                     }
                 }
+                is MdBlock.CheckItem -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = (block.indent * 14).dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Text(
+                            text = if (block.checked) "☑" else "☐",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (block.checked) primaryColor else mutedColor,
+                            modifier = Modifier.padding(end = 6.dp),
+                        )
+                        Text(
+                            text = parseInlineMarkdown(block.text, primaryColor, codeBg),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                lineHeight = 22.sp,
+                                textDecoration = if (block.checked) TextDecoration.LineThrough else null,
+                            ),
+                            color = if (block.checked) mutedColor else textColor,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
                 is MdBlock.NumberedItem -> {
                     Row(
                         modifier = Modifier
@@ -152,6 +191,83 @@ fun MarkdownText(
                             color = textColor,
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                }
+                is MdBlock.Table -> {
+                    val colCount = block.headers.size.coerceAtLeast(1)
+                    val tableShape = RoundedCornerShape(10.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(tableShape)
+                            .border(0.8.dp, outlineColor, tableShape)
+                            .horizontalScroll(rememberScrollState()),
+                    ) {
+                        Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+                            // Header row
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(headerBg),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                for (c in 0 until colCount) {
+                                    val align = when (block.alignments.getOrNull(c)) {
+                                        MdTableAlign.CENTER -> TextAlign.Center
+                                        MdTableAlign.END -> TextAlign.End
+                                        else -> TextAlign.Start
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .widthIn(min = 84.dp, max = 260.dp)
+                                            .weight(1f)
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    ) {
+                                        Text(
+                                            text = parseInlineMarkdown(block.headers.getOrElse(c) { "" }, primaryColor, codeBg),
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                lineHeight = 18.sp,
+                                            ),
+                                            color = textColor,
+                                            textAlign = align,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                            }
+                            block.rows.forEachIndexed { rIdx, rowCells ->
+                                HorizontalDivider(thickness = 0.6.dp, color = outlineColor)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(if (rIdx % 2 == 1) zebraBg else Color.Transparent),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    for (c in 0 until colCount) {
+                                        val align = when (block.alignments.getOrNull(c)) {
+                                            MdTableAlign.CENTER -> TextAlign.Center
+                                            MdTableAlign.END -> TextAlign.End
+                                            else -> TextAlign.Start
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .widthIn(min = 84.dp, max = 260.dp)
+                                                .weight(1f)
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        ) {
+                                            Text(
+                                                text = parseInlineMarkdown(rowCells.getOrElse(c) { "" }, primaryColor, codeBg),
+                                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                                                color = textColor,
+                                                textAlign = align,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 is MdBlock.Quote -> {
@@ -191,7 +307,54 @@ fun MarkdownText(
     }
 }
 
-private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
+private fun splitTableRow(line: String): List<String> {
+    var trimmed = line.trim()
+    if (trimmed.startsWith("|")) trimmed = trimmed.substring(1)
+    if (trimmed.endsWith("|") && !trimmed.endsWith("\\|")) {
+        trimmed = trimmed.dropLast(1)
+    }
+    val cells = mutableListOf<String>()
+    val buf = StringBuilder()
+    var escaped = false
+    for (ch in trimmed) {
+        when {
+            escaped -> {
+                buf.append(ch)
+                escaped = false
+            }
+            ch == '\\' -> escaped = true
+            ch == '|' -> {
+                cells.add(buf.toString().trim())
+                buf.clear()
+            }
+            else -> buf.append(ch)
+        }
+    }
+    cells.add(buf.toString().trim())
+    return cells
+}
+
+private fun parseTableSeparator(line: String): List<MdTableAlign>? {
+    val trimmed = line.trim()
+    if (!trimmed.contains('|') && !trimmed.contains('-')) return null
+    val cells = splitTableRow(trimmed)
+    if (cells.isEmpty()) return null
+    val aligns = mutableListOf<MdTableAlign>()
+    val sepCellRegex = Regex("^:?-{2,}:?$")
+    for (c in cells) {
+        if (!sepCellRegex.matches(c)) return null
+        aligns.add(
+            when {
+                c.startsWith(":") && c.endsWith(":") -> MdTableAlign.CENTER
+                c.endsWith(":") -> MdTableAlign.END
+                else -> MdTableAlign.START
+            }
+        )
+    }
+    return aligns
+}
+
+internal fun parseMarkdownBlocks(raw: String): List<MdBlock> {
     val lines = raw.replace("\r\n", "\n").split("\n")
     val out = mutableListOf<MdBlock>()
     val paragraphBuffer = mutableListOf<String>()
@@ -205,6 +368,7 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
 
     var i = 0
     val headingRegex = Regex("^(#{1,6})\\s+(.*)$")
+    val checkRegex = Regex("^(\\s*)[-*+]\\s+\\[([ xX])]\\s+(.*)$")
     val bulletRegex = Regex("^(\\s*)[-*+]\\s+(.*)$")
     val numberRegex = Regex("^(\\s*)(\\d+[.)])\\s+(.*)$")
     val dividerRegex = Regex("^(\\s*[-*_]{3,}\\s*)$")
@@ -233,6 +397,31 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
             continue
         }
 
+        // GFM Table: header row containing '|' followed immediately by separator row
+        if (trimmed.contains('|') && i + 1 < lines.size) {
+            val aligns = parseTableSeparator(lines[i + 1])
+            if (aligns != null) {
+                val headers = splitTableRow(trimmed)
+                if (headers.size == aligns.size || headers.isNotEmpty()) {
+                    flushParagraph()
+                    val colCount = maxOf(headers.size, aligns.size)
+                    val normHeaders = List(colCount) { idx -> headers.getOrElse(idx) { "" } }
+                    val normAligns = List(colCount) { idx -> aligns.getOrElse(idx) { MdTableAlign.START } }
+                    val rows = mutableListOf<List<String>>()
+                    i += 2
+                    while (i < lines.size) {
+                        val rowLine = lines[i].trim()
+                        if (rowLine.isEmpty() || !rowLine.contains('|')) break
+                        val cells = splitTableRow(rowLine)
+                        rows.add(List(colCount) { idx -> cells.getOrElse(idx) { "" } })
+                        i++
+                    }
+                    out.add(MdBlock.Table(normHeaders, normAligns, rows))
+                    continue
+                }
+            }
+        }
+
         if (dividerRegex.matches(line)) {
             flushParagraph()
             out.add(MdBlock.Divider)
@@ -251,6 +440,16 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
         if (trimmed.startsWith("> ")) {
             flushParagraph()
             out.add(MdBlock.Quote(trimmed.removePrefix("> ").trim()))
+            i++
+            continue
+        }
+
+        val checkMatch = checkRegex.matchEntire(line)
+        if (checkMatch != null) {
+            flushParagraph()
+            val indent = (checkMatch.groupValues[1].length / 2).coerceAtMost(4)
+            val checked = checkMatch.groupValues[2].equals("x", ignoreCase = true)
+            out.add(MdBlock.CheckItem(indent, checked, checkMatch.groupValues[3]))
             i++
             continue
         }
