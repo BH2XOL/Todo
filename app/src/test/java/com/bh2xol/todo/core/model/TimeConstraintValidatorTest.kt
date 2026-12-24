@@ -181,7 +181,7 @@ class TimeConstraintValidatorTest {
     }
 
     @Test
-    fun `sortSubtasks allows cross-priority custom order once sortOrder is assigned`() {
+    fun `sortSubtasks allows cross-priority custom order once manually reordered`() {
         val root = item(id = "root")
         // Initial all-zero sortOrder falls back to priority desc
         val pLow0 = item(id = "low", parentId = "root", sortOrder = 0, priority = Priority.LOW)
@@ -189,12 +189,14 @@ class TimeConstraintValidatorTest {
         val initial = TimeConstraintValidator.buildOutline("root", listOf(root, pLow0, pHigh0))
         assertEquals(listOf("high", "low"), initial.map { it.item.id })
 
-        // After user drags low above high (sortOrder = 0, 1), custom order wins across priorities
+        // After user drags low above high (MANUAL_ORDER_BASE + index), custom order wins across priorities
+        val base = TimeConstraintValidator.MANUAL_ORDER_BASE
+        val newlyAdded = item(id = "new_high", parentId = "root", sortOrder = 0, priority = Priority.HIGH)
         val reordered = TimeConstraintValidator.buildOutline(
             "root",
-            listOf(root, pLow0.copy(sortOrder = 0), pHigh0.copy(sortOrder = 1)),
+            listOf(root, pLow0.copy(sortOrder = base), pHigh0.copy(sortOrder = base + 1), newlyAdded),
         )
-        assertEquals(listOf("low", "high"), reordered.map { it.item.id })
+        assertEquals(listOf("low", "high", "new_high"), reordered.map { it.item.id })
     }
 
     @Test

@@ -268,7 +268,7 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
         try {
             orderedIds.forEachIndexed { index, id ->
                 val cv = ContentValues().apply {
-                    put("sort_order", index)
+                    put("sort_order", TimeConstraintValidator.MANUAL_ORDER_BASE + index)
                     put("updated_at_millis", nowMillis)
                 }
                 db.update("todo_items", cv, "id = ?", arrayOf(id))

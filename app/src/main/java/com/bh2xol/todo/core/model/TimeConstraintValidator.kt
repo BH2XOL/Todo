@@ -131,9 +131,15 @@ object TimeConstraintValidator {
         )
 
     /**
+     * Sentinel base for explicit manual subtask ordering across priority levels.
+     * Legacy/default items use small `sortOrder` values (0, 1, 2, ...) and remain sorted by priority first.
+     */
+    const val MANUAL_ORDER_BASE = 1_000_000
+
+    /**
      * Sort sibling subtasks. Keeps active before done/abandoned and pinned first.
-     * Within each group, if the user has explicitly assigned custom `sortOrder` values
-     * (any non-zero value), respect `sortOrder` across priorities; otherwise fall back to priority.
+     * Within each group, if the user has explicitly reordered items (`sortOrder >= MANUAL_ORDER_BASE`),
+     * preserve that exact custom order across priorities (with newly added items appended below by priority).
      */
     fun sortSubtasks(items: List<TodoItem>): List<TodoItem> {
         if (items.size <= 1) return items
@@ -142,11 +148,13 @@ object TimeConstraintValidator {
             .entries
             .sortedWith(compareBy<Map.Entry<Pair<Boolean, Boolean>, List<TodoItem>>> { it.key.first }.thenByDescending { it.key.second })
             .flatMap { (_, group) ->
-                val hasCustomOrder = group.any { it.sortOrder != 0 }
-                if (hasCustomOrder) {
+                val hasManualOrder = group.any { it.sortOrder >= MANUAL_ORDER_BASE }
+                if (hasManualOrder) {
                     group.sortedWith(
-                        compareBy<TodoItem> { it.sortOrder }
+                        compareBy<TodoItem> { it.sortOrder < MANUAL_ORDER_BASE }
+                            .thenBy { if (it.sortOrder >= MANUAL_ORDER_BASE) it.sortOrder else 0 }
                             .thenByDescending { it.priority.rank }
+                            .thenBy { it.sortOrder }
                             .thenBy { it.createdAtMillis }
                     )
                 } else {
