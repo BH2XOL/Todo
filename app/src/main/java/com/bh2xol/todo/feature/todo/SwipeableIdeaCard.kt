@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.bh2xol.todo.core.i18n.LocalI18n
@@ -343,32 +344,41 @@ fun SwipeableIdeaCard(
 }
 
 @Composable
-private fun CircularTaskCheck(
+fun CircularTaskCheck(
     checked: Boolean,
     accentColor: Color,
-    completedColor: Color,
+    completedColor: Color = Color(0xFF16A34A),
     onClick: () -> Unit,
+    circleSize: Dp = 22.dp,
+    touchTargetSize: Dp = circleSize,
 ) {
     Box(
         modifier = Modifier
-            .size(22.dp)
+            .size(touchTargetSize)
             .clip(CircleShape)
-            .background(if (checked) completedColor else Color.Transparent)
-            .border(
-                width = 1.75.dp,
-                color = if (checked) completedColor else accentColor.copy(alpha = 0.72f),
-                shape = CircleShape,
-            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        if (checked) {
-            Icon(
-                imageVector = Icons.Default.Check,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(14.dp),
-            )
+        Box(
+            modifier = Modifier
+                .size(circleSize)
+                .clip(CircleShape)
+                .background(if (checked) completedColor else Color.Transparent)
+                .border(
+                    width = 1.75.dp,
+                    color = if (checked) completedColor else accentColor.copy(alpha = 0.72f),
+                    shape = CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(circleSize * 0.64f),
+                )
+            }
         }
     }
 }

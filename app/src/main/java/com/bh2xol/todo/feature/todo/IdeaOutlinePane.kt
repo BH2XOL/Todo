@@ -1540,10 +1540,13 @@ private fun OutlineNodeRow(
                     .background(priorityColor),
             )
         }
-        Checkbox(
+        val checkAccent = priorityColor ?: MaterialTheme.colorScheme.primary
+        CircularTaskCheck(
             checked = isDone,
-            onCheckedChange = { onToggle() },
-            modifier = Modifier.size(if (isCompactPhone) 36.dp else 40.dp),
+            accentColor = checkAccent,
+            onClick = onToggle,
+            circleSize = if (node.depth >= 1) 18.dp else 20.dp,
+            touchTargetSize = if (isCompactPhone) 34.dp else 38.dp,
         )
         Text(
             text = node.numberLabel,

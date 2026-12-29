@@ -3,6 +3,7 @@ package com.bh2xol.todo.feature.calendar
 import com.bh2xol.todo.core.model.RepeatRule
 import com.bh2xol.todo.core.model.TaskStatus
 import com.bh2xol.todo.core.model.TimeConstraintValidator
+import com.bh2xol.todo.core.model.TodayTaskProjection
 import com.bh2xol.todo.core.model.TodoItem
 import java.time.DayOfWeek
 import java.time.Instant
@@ -338,7 +339,7 @@ object CalendarProjection {
             val rootParent = resolveRootParent(item, byId)
             val rootColor = rootParent?.colorHex ?: item.colorHex
             val rootParentId = if (item.parentId != null) (rootParent?.id ?: item.parentId) else item.id
-            val parentTitle = if (item.parentId != null) rootParent?.title else null
+            val parentTitle = TodayTaskProjection.ancestorPath(item, byId)
 
             val startMillis = item.startAtMillis
             if (startMillis != null) {
@@ -1011,7 +1012,7 @@ object CalendarProjection {
             val rootParent = resolveRootParent(item, byId)
             val rootColor = rootParent?.colorHex ?: item.colorHex
             val rootParentId = if (item.parentId != null) (rootParent?.id ?: item.parentId) else item.id
-            val parentTitle = if (item.parentId != null) rootParent?.title else null
+            val parentTitle = TodayTaskProjection.ancestorPath(item, byId)
 
             val startMillis = item.startAtMillis
             if (startMillis != null) {

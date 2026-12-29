@@ -1015,7 +1015,7 @@ fun TodoWorkspaceContent(
                                     selected = rootItem.id == selectedRootId,
                                     dimCompleted = selectedFolderId == TodoFolder.ID_TODAY,
                                     use24Hour = use24Hour,
-                                    parentBadgeLabel = if (item.parentId != null) rootItem.title else null,
+                                    parentBadgeLabel = TodayTaskProjection.ancestorPath(item, itemsById),
                                     accentColorHexOverride = if (item.parentId != null) rootItem.colorHex else null,
                                     onClick = {
                                         onSelectRootId(rootItem.id)

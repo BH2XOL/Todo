@@ -51,6 +51,7 @@ import com.bh2xol.todo.core.ui.AppSoftBadge
 import com.bh2xol.todo.core.ui.AppSpacing
 import com.bh2xol.todo.core.ui.cardSurfaceColor
 import com.bh2xol.todo.feature.rail.PriorityFlagIcon
+import com.bh2xol.todo.feature.todo.CircularTaskCheck
 
 /**
  * 2x2 Eisenhower Quadrant Grid strictly synchronized with Priority flags:
@@ -363,14 +364,12 @@ private fun QuadrantItemRow(
             .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(
+        CircularTaskCheck(
             checked = item.status.isDoneOrAbandoned,
-            onCheckedChange = { onToggleComplete() },
-            colors = CheckboxDefaults.colors(
-                uncheckedColor = accent.copy(alpha = 0.65f),
-                checkedColor = accent,
-            ),
-            modifier = Modifier.size(36.dp),
+            accentColor = accent,
+            onClick = onToggleComplete,
+            circleSize = 20.dp,
+            touchTargetSize = 34.dp,
         )
         Text(
             text = item.title,

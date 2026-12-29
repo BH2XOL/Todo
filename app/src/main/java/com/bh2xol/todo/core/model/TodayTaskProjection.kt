@@ -60,4 +60,22 @@ object TodayTaskProjection {
         }
         return cur
     }
+
+    /**
+     * Returns full ancestor breadcrumb from root down to direct parent (e.g. "模拟电子 › 电子器件"
+     * for a grandchild, "模拟电子" for a direct child, or null for a root task).
+     */
+    fun ancestorPath(item: TodoItem, byId: Map<String, TodoItem>): String? {
+        if (item.parentId == null) return null
+        val chain = mutableListOf<String>()
+        var curId = item.parentId
+        val visited = HashSet<String>().apply { add(item.id) }
+        while (curId != null && visited.add(curId)) {
+            val parent = byId[curId] ?: break
+            chain.add(parent.title)
+            curId = parent.parentId
+        }
+        if (chain.isEmpty()) return null
+        return chain.asReversed().joinToString(" › ")
+    }
 }
