@@ -8,6 +8,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 enum class CalendarMode {
     YEAR,
@@ -25,6 +26,54 @@ data class MonthParentSpan(
     val startDate: LocalDate,
     val endDate: LocalDate,
     val colorHex: Long,
+    val rawStartDate: LocalDate = startDate,
+    val rawEndDate: LocalDate = endDate,
+)
+
+data class MonthWeekSpanSlot(
+    val span: MonthParentSpan,
+    val startCol: Int,
+    val endCol: Int,
+    val leftConnected: Boolean,
+    val rightConnected: Boolean,
+    val laneIndex: Int,
+)
+
+data class DayAgendaEntry(
+    val item: TodoItem,
+    val parentTitle: String?,
+    val colorHex: Long,
+    val startDate: LocalDate?,
+    val endDate: LocalDate?,
+    val isMultiDay: Boolean,
+    val isOverdue: Boolean,
+)
+
+data class NextTodoDayAgenda(
+    val date: LocalDate,
+    val overdue: List<DayAgendaEntry>,
+    val scheduled: List<DayAgendaEntry>,
+    val completed: List<DayAgendaEntry>,
+) {
+    val isEmpty: Boolean
+        get() = overdue.isEmpty() && scheduled.isEmpty() && completed.isEmpty()
+}
+
+data class MergedBlockCluster(
+    val date: LocalDate,
+    val startMinuteOfDay: Int,
+    val endMinuteOfDay: Int,
+    val columnIndex: Int,
+    val columnCount: Int,
+    val blocks: List<WeekChildBlock>,
+    val primaryColorHex: Long,
+)
+
+data class TimelineWeekData(
+    val days: List<LocalDate>,
+    val allDayEntries: List<WeekStripEntry>,
+    val allDayLaneCount: Int,
+    val timedBlocks: List<WeekChildBlock>,
 )
 
 data class WeekChildBlock(
@@ -544,6 +593,505 @@ object CalendarProjection {
             cur = cur.minusDays(1)
         }
         return cur
+    }
+
+    /**
+     * Filters calendar items by completion visibility and optional folder filter.
+     * Abandoned items are always excluded.
+     */
+    fun filterItems(
+        allItems: List<TodoItem>,
+        showCompleted: Boolean = true,
+        selectedFolderIds: Set<String>? = null,
+    ): List<TodoItem> {
+        return allItems.filter { item ->
+            if (item.status == TaskStatus.ABANDONED) return@filter false
+            if (!showCompleted && item.status == TaskStatus.COMPLETED) return@filter false
+            if (selectedFolderIds != null && item.folderId !in selectedFolderIds) return@filter false
+            true
+        }
+    }
+
+    /**
+     * Counts completed items per local completion date for NextTodo-style 4-level heatmaps.
+     * Always counts completed items even when "showCompleted" is toggled off in calendar display.
+     */
+    fun completionCountsByDate(
+        allItems: List<TodoItem>,
+        zone: ZoneId = ZoneId.systemDefault(),
+        selectedFolderIds: Set<String>? = null,
+    ): Map<LocalDate, Int> {
+        val counts = HashMap<LocalDate, Int>()
+        allItems.forEach { item ->
+            if (item.status != TaskStatus.COMPLETED) return@forEach
+            if (selectedFolderIds != null && item.folderId !in selectedFolderIds) return@forEach
+            val ts = item.completedAtMillis ?: item.endAtMillis ?: item.startAtMillis ?: item.updatedAtMillis
+            val date = Instant.ofEpochMilli(ts).atZone(zone).toLocalDate()
+            counts[date] = (counts[date] ?: 0) + 1
+        }
+        return counts
+    }
+
+    /**
+     * NextTodo 4-tier heatmap level:
+     * 0 -> 0, 1 -> 1, 2..3 -> 2, 4..6 -> 3, 7+ -> 4.
+     */
+    fun heatmapLevel(completedCount: Int): Int = when {
+        completedCount <= 0 -> 0
+        completedCount == 1 -> 1
+        completedCount <= 3 -> 2
+        completedCount <= 6 -> 3
+        else -> 4
+    }
+
+    /**
+     * Builds 4 to 6 full 7-day rows for [month], padding leading/trailing cells with adjacent month dates.
+     */
+    fun buildMonthGridDates(
+        month: YearMonth,
+        firstDayOfWeek: DayOfWeek = DayOfWeek.MONDAY,
+    ): List<List<LocalDate>> {
+        val first = month.atDay(1)
+        val shift = (first.dayOfWeek.value - firstDayOfWeek.value + 7) % 7
+        val totalDays = shift + month.lengthOfMonth()
+        val weekCount = ((totalDays + 6) / 7).coerceIn(4, 6)
+        val gridStart = first.minusDays(shift.toLong())
+        return (0 until weekCount).map { w ->
+            (0 until 7).map { c -> gridStart.plusDays((w * 7 + c).toLong()) }
+        }
+    }
+
+    /**
+     * Parent task spans clipped to an arbitrary visible date range [rangeStart..rangeEnd]
+     * (including leading/trailing dates in a month grid).
+     */
+    fun parentSpansForRange(
+        rangeStart: LocalDate,
+        rangeEnd: LocalDate,
+        allItems: List<TodoItem>,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): List<MonthParentSpan> {
+        return allItems
+            .filter { it.status != TaskStatus.ABANDONED && it.parentId == null && it.startAtMillis != null }
+            .mapNotNull { parent ->
+                val sZdt = Instant.ofEpochMilli(parent.startAtMillis!!).atZone(zone)
+                val eZdt = Instant.ofEpochMilli(parent.endAtMillis ?: parent.startAtMillis).atZone(zone)
+                val rawStart = sZdt.toLocalDate()
+                val rawEndBase = eZdt.toLocalDate().let { if (it.isBefore(rawStart)) rawStart else it }
+                // NextTodo rule: a cross-day span ending at exact 00:00 ends on the previous day visually
+                val rawEnd = if (rawEndBase.isAfter(rawStart) && eZdt.toLocalTime().toMinuteOfDay() == 0) {
+                    rawEndBase.minusDays(1)
+                } else {
+                    rawEndBase
+                }
+                if (rawEnd.isBefore(rangeStart) || rawStart.isAfter(rangeEnd)) {
+                    null
+                } else {
+                    MonthParentSpan(
+                        item = parent,
+                        startDate = maxDate(rawStart, rangeStart),
+                        endDate = minDate(rawEnd, rangeEnd),
+                        colorHex = parent.colorHex,
+                        rawStartDate = rawStart,
+                        rawEndDate = rawEnd,
+                    )
+                }
+            }
+            .sortedWith(
+                compareBy<MonthParentSpan> { it.item.status.isDoneOrAbandoned }
+                    .thenBy { it.startDate }
+                    .thenByDescending { it.endDate }
+                    .thenBy { it.item.sortOrder }
+                    .thenBy { it.item.id }
+            )
+    }
+
+    /**
+     * Packs spans within a single 7-day month row into non-overlapping horizontal lanes.
+     */
+    fun assignMonthWeekLanes(
+        spans: List<MonthParentSpan>,
+        weekDates: List<LocalDate>,
+    ): Pair<List<MonthWeekSpanSlot>, Int> {
+        if (weekDates.size != 7 || spans.isEmpty()) return emptyList<MonthWeekSpanSlot>() to 0
+        val weekStart = weekDates.first()
+        val weekEnd = weekDates.last()
+        val visible = spans.filter { !it.endDate.isBefore(weekStart) && !it.startDate.isAfter(weekEnd) }
+        if (visible.isEmpty()) return emptyList<MonthWeekSpanSlot>() to 0
+
+        val clipped = visible.map { span ->
+            val s = maxDate(span.startDate, weekStart)
+            val e = minDate(span.endDate, weekEnd)
+            Triple(span, s, e)
+        }
+        val (assigned, laneCount) = assignHorizontalLanes(
+            items = clipped,
+            startOf = { it.second },
+            endOf = { it.third },
+            sortOrderOf = { it.first.item.sortOrder },
+            idOf = { it.first.item.id },
+        )
+        val slots = assigned.map { (triple, lane) ->
+            val (span, s, e) = triple
+            val startCol = ChronoUnit.DAYS.between(weekStart, s).toInt().coerceIn(0, 6)
+            val endCol = ChronoUnit.DAYS.between(weekStart, e).toInt().coerceIn(startCol, 6)
+            MonthWeekSpanSlot(
+                span = span,
+                startCol = startCol,
+                endCol = endCol,
+                leftConnected = s.isAfter(span.rawStartDate),
+                rightConnected = e.isBefore(span.rawEndDate),
+                laneIndex = lane,
+            )
+        }
+        return slots to laneCount
+    }
+
+    /**
+     * NextTodo-style selected-day agenda:
+     * - Overdue: only when date == today; incomplete items whose endDate < today.
+     * - Scheduled: incomplete items covering [date].
+     * - Completed: completed items covering [date] OR completed on [date] (deduped).
+     */
+    fun buildDayAgenda(
+        date: LocalDate,
+        allItems: List<TodoItem>,
+        today: LocalDate,
+        showCompleted: Boolean = true,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): NextTodoDayAgenda {
+        val byId = allItems.associateBy { it.id }
+        val activeItems = allItems.filter { it.status != TaskStatus.ABANDONED }
+
+        val overdue = if (date == today) {
+            activeItems
+                .filter { it.status == TaskStatus.ACTIVE && it.startAtMillis != null }
+                .mapNotNull { item ->
+                    val sDate = Instant.ofEpochMilli(item.startAtMillis!!).atZone(zone).toLocalDate()
+                    val eDate = Instant.ofEpochMilli(item.endAtMillis ?: item.startAtMillis)
+                        .atZone(zone)
+                        .toLocalDate()
+                        .let { if (it.isBefore(sDate)) sDate else it }
+                    if (eDate.isBefore(today)) {
+                        val root = resolveRootParent(item, byId)
+                        DayAgendaEntry(
+                            item = item,
+                            parentTitle = if (item.parentId != null) root?.title else null,
+                            colorHex = root?.colorHex ?: item.colorHex,
+                            startDate = sDate,
+                            endDate = eDate,
+                            isMultiDay = eDate.isAfter(sDate),
+                            isOverdue = true,
+                        )
+                    } else null
+                }
+                .sortedWith(
+                    compareBy<DayAgendaEntry> { it.endDate }
+                        .thenBy { it.item.startAtMillis ?: Long.MAX_VALUE }
+                        .thenBy { it.item.id }
+                )
+        } else {
+            emptyList()
+        }
+
+        val scheduled = activeItems
+            .filter { it.status == TaskStatus.ACTIVE && it.startAtMillis != null }
+            .mapNotNull { item ->
+                val sZdt = Instant.ofEpochMilli(item.startAtMillis!!).atZone(zone)
+                val eZdt = Instant.ofEpochMilli(item.endAtMillis ?: item.startAtMillis).atZone(zone)
+                val sDate = sZdt.toLocalDate()
+                val eDateRaw = eZdt.toLocalDate().let { if (it.isBefore(sDate)) sDate else it }
+                val eDate = if (eDateRaw.isAfter(sDate) && eZdt.toLocalTime().toMinuteOfDay() == 0) {
+                    eDateRaw.minusDays(1)
+                } else {
+                    eDateRaw
+                }
+                if (date.isBefore(sDate) || date.isAfter(eDate)) {
+                    null
+                } else {
+                    val root = resolveRootParent(item, byId)
+                    DayAgendaEntry(
+                        item = item,
+                        parentTitle = if (item.parentId != null) root?.title else null,
+                        colorHex = root?.colorHex ?: item.colorHex,
+                        startDate = sDate,
+                        endDate = eDate,
+                        isMultiDay = eDate.isAfter(sDate),
+                        isOverdue = eDate.isBefore(today),
+                    )
+                }
+            }
+            .sortedWith(
+                compareByDescending<DayAgendaEntry> { it.isMultiDay }
+                    .thenBy { it.item.startAtMillis ?: Long.MAX_VALUE }
+                    .thenByDescending { it.item.priority.rank }
+                    .thenBy { it.item.sortOrder }
+                    .thenBy { it.item.id }
+            )
+
+        val completed = if (showCompleted) {
+            val seen = HashSet<String>()
+            activeItems
+                .filter { it.status == TaskStatus.COMPLETED }
+                .mapNotNull { item ->
+                    val coversDate = if (item.startAtMillis != null) {
+                        val sDate = Instant.ofEpochMilli(item.startAtMillis).atZone(zone).toLocalDate()
+                        val eDate = Instant.ofEpochMilli(item.endAtMillis ?: item.startAtMillis)
+                            .atZone(zone)
+                            .toLocalDate()
+                            .let { if (it.isBefore(sDate)) sDate else it }
+                        !date.isBefore(sDate) && !date.isAfter(eDate)
+                    } else false
+                    val completedDate = item.completedAtMillis?.let {
+                        Instant.ofEpochMilli(it).atZone(zone).toLocalDate()
+                    }
+                    if ((coversDate || completedDate == date) && seen.add(item.id)) {
+                        val root = resolveRootParent(item, byId)
+                        val sDate = item.startAtMillis?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                        val eDate = (item.endAtMillis ?: item.startAtMillis)?.let {
+                            Instant.ofEpochMilli(it).atZone(zone).toLocalDate()
+                        }
+                        DayAgendaEntry(
+                            item = item,
+                            parentTitle = if (item.parentId != null) root?.title else null,
+                            colorHex = root?.colorHex ?: item.colorHex,
+                            startDate = sDate,
+                            endDate = eDate,
+                            isMultiDay = sDate != null && eDate != null && eDate.isAfter(sDate),
+                            isOverdue = false,
+                        )
+                    } else null
+                }
+                .sortedWith(
+                    compareByDescending<DayAgendaEntry> { it.item.completedAtMillis ?: it.item.updatedAtMillis }
+                        .thenBy { it.item.id }
+                )
+        } else {
+            emptyList()
+        }
+
+        return NextTodoDayAgenda(
+            date = date,
+            overdue = overdue,
+            scheduled = scheduled,
+            completed = completed,
+        )
+    }
+
+    /**
+     * NextTodo-style Timeline projection for an arbitrary contiguous list of [days] (e.g. 3-day or 7-day):
+     * - Top fixed All-Day strip: tasks >= 24h, all-day tasks (00:00..00:00), or untimed subtasks of timed parents.
+     * - Bottom 24h timed grid: single-day timed tasks and < 24h cross-day tasks (split across their two days).
+     */
+    fun buildTimelineData(
+        days: List<LocalDate>,
+        allItems: List<TodoItem>,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): TimelineWeekData {
+        if (days.isEmpty()) {
+            return TimelineWeekData(emptyList(), emptyList(), 0, emptyList())
+        }
+        val rangeStart = days.first()
+        val rangeEnd = days.last()
+        val byId = allItems.associateBy { it.id }
+        val activeItems = allItems.filter { it.status != TaskStatus.ABANDONED }
+        val hasChildrenIds = activeItems.mapNotNull { it.parentId }.toSet()
+        val displayItems = activeItems.filter { item ->
+            item.parentId != null || item.id !in hasChildrenIds
+        }
+
+        val rawAllDay = mutableListOf<WeekStripEntry>()
+        val rawTimed = mutableListOf<WeekChildBlock>()
+        val twentyFourHoursMs = 24L * 60L * 60L * 1000L
+
+        displayItems.forEach { item ->
+            val rootParent = resolveRootParent(item, byId)
+            val rootColor = rootParent?.colorHex ?: item.colorHex
+            val rootParentId = if (item.parentId != null) (rootParent?.id ?: item.parentId) else item.id
+            val parentTitle = if (item.parentId != null) rootParent?.title else null
+
+            val startMillis = item.startAtMillis
+            if (startMillis != null) {
+                val endMillis = (item.endAtMillis ?: startMillis).coerceAtLeast(startMillis)
+                val sZdt = Instant.ofEpochMilli(startMillis).atZone(zone)
+                val eZdt = Instant.ofEpochMilli(endMillis).atZone(zone)
+                val sDate = sZdt.toLocalDate()
+                val eDateRaw = eZdt.toLocalDate().let { if (it.isBefore(sDate)) sDate else it }
+                val effectiveEndDate = if (eDateRaw.isAfter(sDate) && eZdt.toLocalTime().toMinuteOfDay() == 0) {
+                    eDateRaw.minusDays(1)
+                } else {
+                    eDateRaw
+                }
+                if (effectiveEndDate.isBefore(rangeStart) || sDate.isAfter(rangeEnd)) return@forEach
+
+                val durationMs = endMillis - startMillis
+                val isMidnightAllDay = sZdt.toLocalTime().toMinuteOfDay() == 0 &&
+                    eZdt.toLocalTime().toMinuteOfDay() == 0 &&
+                    (durationMs == 0L || effectiveEndDate.isAfter(sDate))
+                val goesToAllDay = durationMs >= twentyFourHoursMs || isMidnightAllDay
+
+                if (goesToAllDay) {
+                    rawAllDay.add(
+                        WeekStripEntry(
+                            item = item,
+                            parentId = rootParentId,
+                            parentTitle = parentTitle,
+                            rootColorHex = rootColor,
+                            startDate = maxDate(sDate, rangeStart),
+                            endDate = minDate(effectiveEndDate, rangeEnd),
+                            continuesFromPrevWeek = sDate.isBefore(rangeStart),
+                            continuesToNextWeek = effectiveEndDate.isAfter(rangeEnd),
+                            isCrossDay = effectiveEndDate.isAfter(sDate),
+                            isUntimed = isMidnightAllDay && durationMs == 0L,
+                        )
+                    )
+                } else {
+                    var cur = maxDate(sDate, rangeStart)
+                    val last = minDate(effectiveEndDate, rangeEnd)
+                    while (!cur.isAfter(last)) {
+                        val startMin = if (cur == sDate) sZdt.toLocalTime().toMinuteOfDay() else 0
+                        val endMinRaw = if (cur == effectiveEndDate && eDateRaw == effectiveEndDate) {
+                            eZdt.toLocalTime().toMinuteOfDay()
+                        } else {
+                            24 * 60
+                        }
+                        val endMin = if (endMinRaw > startMin) {
+                            endMinRaw.coerceAtMost(24 * 60)
+                        } else {
+                            (startMin + 15).coerceAtMost(24 * 60)
+                        }
+                        rawTimed.add(
+                            WeekChildBlock(
+                                childItem = item,
+                                parentId = rootParentId,
+                                date = cur,
+                                colorHex = rootColor,
+                                startMinuteOfDay = startMin,
+                                endMinuteOfDay = endMin,
+                                continuesFromPrevDay = cur.isAfter(sDate),
+                                continuesToNextDay = cur.isBefore(effectiveEndDate),
+                                parentTitle = parentTitle,
+                            )
+                        )
+                        cur = cur.plusDays(1)
+                    }
+                }
+            } else if (item.parentId != null) {
+                if (rootParent != null && rootParent.status != TaskStatus.ABANDONED) {
+                    val parentRange = dateRangeInWeek(rootParent, rangeStart, rangeEnd, zone) ?: return@forEach
+                    rawAllDay.add(
+                        WeekStripEntry(
+                            item = item,
+                            parentId = rootParent.id,
+                            parentTitle = rootParent.title,
+                            rootColorHex = rootParent.colorHex,
+                            startDate = parentRange.clippedStart,
+                            endDate = parentRange.clippedEnd,
+                            continuesFromPrevWeek = parentRange.continuesFromPrevWeek,
+                            continuesToNextWeek = parentRange.continuesToNextWeek,
+                            isCrossDay = parentRange.rawEnd.isAfter(parentRange.rawStart),
+                            isUntimed = true,
+                        )
+                    )
+                }
+            }
+        }
+
+        val (assignedAllDay, allDayLaneCount) = assignHorizontalLanes(
+            items = rawAllDay,
+            startOf = { it.startDate },
+            endOf = { it.endDate },
+            sortOrderOf = { it.item.sortOrder },
+            idOf = { it.item.id },
+        )
+        val finalAllDay = assignedAllDay.map { (entry, lane) ->
+            entry.copy(laneIndex = lane, laneCount = allDayLaneCount)
+        }
+
+        return TimelineWeekData(
+            days = days,
+            allDayEntries = finalAllDay,
+            allDayLaneCount = if (finalAllDay.isEmpty()) 0 else allDayLaneCount,
+            timedBlocks = assignColumnsPerDay(rawTimed),
+        )
+    }
+
+    /**
+     * NextTodo-style overlap compression when a day column is too narrow for all parallel blocks.
+     * - Blocks in clusters with columnCount <= [maxVisibleCols] are kept verbatim.
+     * - When columnCount > [maxVisibleCols]:
+     *   - If [maxVisibleCols] <= 1: entire overlapping cluster merges into one [MergedBlockCluster].
+     *   - Otherwise: columns 0..(maxVisibleCols - 2) stay individual draggable blocks, and columns >= maxVisibleCols - 1
+     *     merge into one [MergedBlockCluster] in the last column.
+     */
+    fun clusterDayBlocksForWidth(
+        dayBlocks: List<WeekChildBlock>,
+        maxVisibleCols: Int,
+    ): Pair<List<WeekChildBlock>, List<MergedBlockCluster>> {
+        if (dayBlocks.isEmpty()) return emptyList<WeekChildBlock>() to emptyList()
+        val cap = maxVisibleCols.coerceAtLeast(1)
+        val sorted = dayBlocks.sortedWith(
+            compareBy<WeekChildBlock> { it.startMinuteOfDay }
+                .thenByDescending { it.endMinuteOfDay }
+                .thenBy { it.childItem.id }
+        )
+
+        val visibleBlocks = mutableListOf<WeekChildBlock>()
+        val mergedClusters = mutableListOf<MergedBlockCluster>()
+
+        var idx = 0
+        while (idx < sorted.size) {
+            val cluster = mutableListOf<WeekChildBlock>()
+            var clusterEnd = sorted[idx].endMinuteOfDay
+            cluster.add(sorted[idx])
+            idx++
+            while (idx < sorted.size && sorted[idx].startMinuteOfDay < clusterEnd) {
+                val next = sorted[idx]
+                cluster.add(next)
+                if (next.endMinuteOfDay > clusterEnd) clusterEnd = next.endMinuteOfDay
+                idx++
+            }
+
+            val totalCols = cluster.maxOf { it.columnCount }.coerceAtLeast(1)
+            if (totalCols <= cap) {
+                visibleBlocks.addAll(cluster)
+            } else if (cap == 1) {
+                mergedClusters.add(
+                    MergedBlockCluster(
+                        date = cluster.first().date,
+                        startMinuteOfDay = cluster.minOf { it.startMinuteOfDay },
+                        endMinuteOfDay = cluster.maxOf { it.endMinuteOfDay },
+                        columnIndex = 0,
+                        columnCount = 1,
+                        blocks = cluster,
+                        primaryColorHex = cluster.first().colorHex,
+                    )
+                )
+            } else {
+                val keepLimit = cap - 1
+                val kept = cluster.filter { it.columnIndex < keepLimit }
+                val overflow = cluster.filter { it.columnIndex >= keepLimit }
+                kept.forEach { b ->
+                    visibleBlocks.add(b.copy(columnCount = cap))
+                }
+                if (overflow.size == 1) {
+                    visibleBlocks.add(overflow.first().copy(columnIndex = keepLimit, columnCount = cap))
+                } else if (overflow.size > 1) {
+                    mergedClusters.add(
+                        MergedBlockCluster(
+                            date = overflow.first().date,
+                            startMinuteOfDay = overflow.minOf { it.startMinuteOfDay },
+                            endMinuteOfDay = overflow.maxOf { it.endMinuteOfDay },
+                            columnIndex = keepLimit,
+                            columnCount = cap,
+                            blocks = overflow,
+                            primaryColorHex = overflow.first().colorHex,
+                        )
+                    )
+                }
+            }
+        }
+        return visibleBlocks to mergedClusters
     }
 
     private fun assignColumnsPerDay(blocks: List<WeekChildBlock>): List<WeekChildBlock> {

@@ -593,4 +593,186 @@ class CalendarProjectionTest {
             assertEquals(end.first * 60 + end.second, b.endMinuteOfDay)
         }
     }
+
+    @Test
+    fun `heatmap levels and completion counts follow NextTodo 4-tier rules`() {
+        assertEquals(0, CalendarProjection.heatmapLevel(0))
+        assertEquals(1, CalendarProjection.heatmapLevel(1))
+        assertEquals(2, CalendarProjection.heatmapLevel(2))
+        assertEquals(2, CalendarProjection.heatmapLevel(3))
+        assertEquals(3, CalendarProjection.heatmapLevel(4))
+        assertEquals(3, CalendarProjection.heatmapLevel(6))
+        assertEquals(4, CalendarProjection.heatmapLevel(7))
+        assertEquals(4, CalendarProjection.heatmapLevel(12))
+
+        val d1 = LocalDate.of(2026, 12, 10)
+        val d2 = LocalDate.of(2026, 12, 11)
+        val items = listOf(
+            TodoItem(
+                id = "c1",
+                folderId = "f1",
+                title = "Done 1",
+                status = TaskStatus.COMPLETED,
+                completedAtMillis = millis(2026, 12, 10, 9, 0),
+            ),
+            TodoItem(
+                id = "c2",
+                folderId = "f1",
+                title = "Done 2",
+                status = TaskStatus.COMPLETED,
+                completedAtMillis = millis(2026, 12, 10, 15, 0),
+            ),
+            TodoItem(
+                id = "c3",
+                folderId = "f2",
+                title = "Done 3",
+                status = TaskStatus.COMPLETED,
+                completedAtMillis = millis(2026, 12, 11, 10, 0),
+            ),
+            TodoItem(
+                id = "a1",
+                folderId = "f1",
+                title = "Active",
+                status = TaskStatus.ACTIVE,
+                startAtMillis = millis(2026, 12, 10, 10, 0),
+            ),
+        )
+
+        val countsAll = CalendarProjection.completionCountsByDate(items, zone)
+        assertEquals(2, countsAll[d1])
+        assertEquals(1, countsAll[d2])
+
+        val countsF1 = CalendarProjection.completionCountsByDate(items, zone, setOf("f1"))
+        assertEquals(2, countsF1[d1])
+        assertNull(countsF1[d2])
+    }
+
+    @Test
+    fun `buildDayAgenda separates overdue, scheduled, and completed for today and other days`() {
+        val today = LocalDate.of(2026, 12, 20)
+        val overdueTask = TodoItem(
+            id = "t_overdue",
+            folderId = TodoFolder.ID_INBOX,
+            title = "逾期任务",
+            startAtMillis = millis(2026, 12, 18, 9, 0),
+            endAtMillis = millis(2026, 12, 18, 10, 0),
+        )
+        val todayTask = TodoItem(
+            id = "t_today",
+            folderId = TodoFolder.ID_INBOX,
+            title = "今日任务",
+            startAtMillis = millis(2026, 12, 20, 14, 0),
+            endAtMillis = millis(2026, 12, 20, 15, 0),
+        )
+        val doneToday = TodoItem(
+            id = "t_done",
+            folderId = TodoFolder.ID_INBOX,
+            title = "今天完成",
+            status = TaskStatus.COMPLETED,
+            completedAtMillis = millis(2026, 12, 20, 11, 0),
+        )
+
+        val agendaToday = CalendarProjection.buildDayAgenda(
+            date = today,
+            allItems = listOf(overdueTask, todayTask, doneToday),
+            today = today,
+            showCompleted = true,
+            zone = zone,
+        )
+        assertEquals(listOf("t_overdue"), agendaToday.overdue.map { it.item.id })
+        assertEquals(listOf("t_today"), agendaToday.scheduled.map { it.item.id })
+        assertEquals(listOf("t_done"), agendaToday.completed.map { it.item.id })
+
+        val agendaHiddenDone = CalendarProjection.buildDayAgenda(
+            date = today,
+            allItems = listOf(overdueTask, todayTask, doneToday),
+            today = today,
+            showCompleted = false,
+            zone = zone,
+        )
+        assertTrue(agendaHiddenDone.completed.isEmpty())
+
+        val agendaTomorrow = CalendarProjection.buildDayAgenda(
+            date = today.plusDays(1),
+            allItems = listOf(overdueTask, todayTask, doneToday),
+            today = today,
+            showCompleted = true,
+            zone = zone,
+        )
+        assertTrue(agendaTomorrow.overdue.isEmpty())
+    }
+
+    @Test
+    fun `buildTimelineData puts 24h+ tasks in all-day strip and splits under-24h overnight tasks in grid`() {
+        val days = (0 until 7).map { LocalDate.of(2026, 12, 21).plusDays(it.toLong()) }
+        val longMultiDay = TodoItem(
+            id = "long_multi",
+            folderId = TodoFolder.ID_INBOX,
+            title = "三日出差",
+            startAtMillis = millis(2026, 12, 21, 9, 0),
+            endAtMillis = millis(2026, 12, 23, 18, 0),
+        )
+        val overnightShort = TodoItem(
+            id = "overnight",
+            folderId = TodoFolder.ID_INBOX,
+            title = "跨夜值班",
+            startAtMillis = millis(2026, 12, 22, 22, 0),
+            endAtMillis = millis(2026, 12, 23, 2, 0),
+        )
+        val normalTimed = TodoItem(
+            id = "normal",
+            folderId = TodoFolder.ID_INBOX,
+            title = "午间例会",
+            startAtMillis = millis(2026, 12, 22, 13, 0),
+            endAtMillis = millis(2026, 12, 22, 14, 0),
+        )
+
+        val timeline = CalendarProjection.buildTimelineData(
+            days = days,
+            allItems = listOf(longMultiDay, overnightShort, normalTimed),
+            zone = zone,
+        )
+
+        assertEquals(listOf("long_multi"), timeline.allDayEntries.map { it.item.id })
+        assertEquals(1, timeline.allDayLaneCount)
+
+        val overnightBlocks = timeline.timedBlocks.filter { it.childItem.id == "overnight" }
+        assertEquals(2, overnightBlocks.size)
+        assertTrue(overnightBlocks[0].continuesToNextDay)
+        assertTrue(overnightBlocks[1].continuesFromPrevDay)
+        assertEquals(1, timeline.timedBlocks.count { it.childItem.id == "normal" })
+    }
+
+    @Test
+    fun `clusterDayBlocksForWidth merges overflow columns into a single +N cluster`() {
+        val day = LocalDate.of(2026, 12, 22)
+        val items = (1..4).map { i ->
+            TodoItem(
+                id = "b$i",
+                folderId = TodoFolder.ID_INBOX,
+                title = "重叠$i",
+                startAtMillis = millis(2026, 12, 22, 10, 0),
+                endAtMillis = millis(2026, 12, 22, 11, 0),
+            )
+        }
+        val blocks = CalendarProjection.childBlocksForWeek(
+            weekStart = LocalDate.of(2026, 12, 21),
+            allItems = items,
+            zone = zone,
+        ).filter { it.date == day }
+
+        // Cap at 3 columns: 2 visible individual blocks + 1 merged cluster of 2
+        val (visible3, merged3) = CalendarProjection.clusterDayBlocksForWidth(blocks, maxVisibleCols = 3)
+        assertEquals(2, visible3.size)
+        assertEquals(1, merged3.size)
+        assertEquals(2, merged3.first().blocks.size)
+        assertEquals(2, merged3.first().columnIndex)
+        assertEquals(3, merged3.first().columnCount)
+
+        // Cap at 1 column (narrow phone 7-day): all 4 merge into 1 cluster
+        val (visible1, merged1) = CalendarProjection.clusterDayBlocksForWidth(blocks, maxVisibleCols = 1)
+        assertTrue(visible1.isEmpty())
+        assertEquals(1, merged1.size)
+        assertEquals(4, merged1.first().blocks.size)
+    }
 }
