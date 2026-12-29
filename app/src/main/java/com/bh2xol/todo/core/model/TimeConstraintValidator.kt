@@ -187,3 +187,111 @@ object TimeConstraintValidator {
         return out
     }
 }
+
+data class TimeCascadePlan(
+    val updatedItems: List<TodoItem>,
+    val expandedAncestorTitles: List<String>,
+    val shiftedDescendantCount: Int,
+)
+
+/**
+ * Flexible cascade planner for Plan 1 (auto-expand ancestors upward + shift/clamp descendants):
+ * - Moving a parent (pure translation: deltaStart == deltaEnd != 0) shifts all scheduled descendants by the same delta.
+ * - Shrinking a parent smoothly clamps protruding descendants inside the new [start, end] range.
+ * - Moving/extending a child or grandchild beyond its parent/ancestors automatically expands the ancestor chain upward.
+ */
+object TimeCascadePlanner {
+
+    fun planSave(
+        candidate: TodoItem,
+        allItems: List<TodoItem>,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): TimeCascadePlan {
+        val byId = allItems.associateBy { it.id }
+        val existing = byId[candidate.id]
+        val updates = LinkedHashMap<String, TodoItem>()
+        updates[candidate.id] = candidate
+
+        var shiftedDescendantCount = 0
+
+        // 1. Downward cascade when editing an existing item that has descendants
+        if (existing != null) {
+            val descendants = TimeConstraintValidator.collectDescendants(candidate.id, allItems)
+            if (descendants.isNotEmpty() && candidate.startAtMillis != null) {
+                val candStart = candidate.startAtMillis
+                val candEnd = candidate.endAtMillis ?: candidate.startAtMillis
+                val oldStart = existing.startAtMillis
+                val oldEnd = existing.endAtMillis ?: existing.startAtMillis
+
+                val deltaStart = if (oldStart != null) candStart - oldStart else 0L
+                val deltaEnd = if (oldEnd != null) candEnd - oldEnd else 0L
+                val isPureMove = oldStart != null && deltaStart != 0L && deltaStart == deltaEnd
+
+                if (isPureMove) {
+                    descendants.forEach { desc ->
+                        if (desc.startAtMillis != null) {
+                            val newDescStart = desc.startAtMillis + deltaStart
+                            val newDescEnd = desc.endAtMillis?.let { it + deltaStart }
+                            val newReminder = desc.reminderAtMillis?.let { it + deltaStart }
+                            updates[desc.id] = desc.copy(
+                                startAtMillis = newDescStart,
+                                endAtMillis = newDescEnd,
+                                reminderAtMillis = newReminder,
+                                updatedAtMillis = nowMillis,
+                            )
+                            shiftedDescendantCount++
+                        }
+                    }
+                } else {
+                    descendants.forEach { desc ->
+                        if (desc.startAtMillis != null) {
+                            val dStart = desc.startAtMillis
+                            val dEnd = desc.endAtMillis ?: dStart
+                            val clampedStart = dStart.coerceIn(candStart, candEnd)
+                            val clampedEnd = dEnd.coerceIn(clampedStart, candEnd)
+                            if (clampedStart != dStart || clampedEnd != dEnd) {
+                                updates[desc.id] = desc.copy(
+                                    startAtMillis = clampedStart,
+                                    endAtMillis = if (desc.endAtMillis != null || clampedEnd > clampedStart) clampedEnd else null,
+                                    updatedAtMillis = nowMillis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Upward cascade: expand ancestors (child -> parent -> root) to encompass [candidate]
+        val expandedAncestorTitles = mutableListOf<String>()
+        if (candidate.parentId != null && candidate.startAtMillis != null) {
+            val childStart = candidate.startAtMillis
+            val childEnd = candidate.endAtMillis ?: candidate.startAtMillis
+            var curParentId: String? = candidate.parentId
+            val visited = HashSet<String>().apply { add(candidate.id) }
+            while (curParentId != null && visited.add(curParentId)) {
+                val ancestor = updates[curParentId] ?: byId[curParentId] ?: break
+                val ancStart = ancestor.startAtMillis
+                val ancEnd = ancestor.endAtMillis ?: ancestor.startAtMillis
+                val newAncStart = if (ancStart == null) childStart else minOf(ancStart, childStart)
+                val newAncEnd = if (ancEnd == null) childEnd else maxOf(ancEnd, childEnd)
+                if (ancStart == null || newAncStart != ancStart || newAncEnd != ancEnd) {
+                    updates[ancestor.id] = ancestor.copy(
+                        startAtMillis = newAncStart,
+                        endAtMillis = newAncEnd,
+                        isRangeMode = ancestor.isRangeMode || newAncEnd > newAncStart,
+                        updatedAtMillis = nowMillis,
+                    )
+                    expandedAncestorTitles.add(ancestor.title)
+                }
+                curParentId = ancestor.parentId
+            }
+        }
+
+        return TimeCascadePlan(
+            updatedItems = updates.values.toList(),
+            expandedAncestorTitles = expandedAncestorTitles,
+            shiftedDescendantCount = shiftedDescendantCount,
+        )
+    }
+}

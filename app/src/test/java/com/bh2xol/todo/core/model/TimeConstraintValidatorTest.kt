@@ -234,6 +234,58 @@ class TimeConstraintValidatorTest {
         assertEquals(setOf("c1", "c2", "g1"), descendants.map { it.id }.toSet())
     }
 
+    @Test
+    fun `TimeCascadePlanner expands child and root ancestors upward when grandchild exceeds range`() {
+        val root = item(id = "root", start = 1000L, end = 5000L)
+        val child = item(id = "c1", parentId = "root", start = 2000L, end = 4000L)
+        val grand = item(id = "g1", parentId = "c1", start = 2500L, end = 3000L)
+
+        // Move grandchild past both child and root end (to 6000..7000)
+        val plan = TimeCascadePlanner.planSave(
+            candidate = grand.copy(startAtMillis = 6000L, endAtMillis = 7000L),
+            allItems = listOf(root, child, grand),
+            nowMillis = 999L,
+        )
+        val byId = plan.updatedItems.associateBy { it.id }
+
+        assertEquals(2000L, byId.getValue("c1").startAtMillis)
+        assertEquals(7000L, byId.getValue("c1").endAtMillis)
+        assertEquals(1000L, byId.getValue("root").startAtMillis)
+        assertEquals(7000L, byId.getValue("root").endAtMillis)
+        assertEquals(listOf("c1", "root"), plan.expandedAncestorTitles)
+    }
+
+    @Test
+    fun `TimeCascadePlanner shifts all scheduled descendants on pure parent move and clamps on shrink`() {
+        val root = item(id = "root", start = 1000L, end = 5000L)
+        val child = item(id = "c1", parentId = "root", start = 2000L, end = 4000L)
+        val grand = item(id = "g1", parentId = "c1", start = 2500L, end = 3500L)
+
+        // Pure move: shift root by +1000
+        val movePlan = TimeCascadePlanner.planSave(
+            candidate = root.copy(startAtMillis = 2000L, endAtMillis = 6000L),
+            allItems = listOf(root, child, grand),
+            nowMillis = 999L,
+        )
+        val moved = movePlan.updatedItems.associateBy { it.id }
+        assertEquals(2, movePlan.shiftedDescendantCount)
+        assertEquals(3000L, moved.getValue("c1").startAtMillis)
+        assertEquals(5000L, moved.getValue("c1").endAtMillis)
+        assertEquals(3500L, moved.getValue("g1").startAtMillis)
+        assertEquals(4500L, moved.getValue("g1").endAtMillis)
+
+        // Shrink: shorten root end from 5000 -> 3000 clamps child & grandchild cleanly
+        val shrinkPlan = TimeCascadePlanner.planSave(
+            candidate = root.copy(startAtMillis = 1000L, endAtMillis = 3000L),
+            allItems = listOf(root, child, grand),
+            nowMillis = 999L,
+        )
+        val shrunk = shrinkPlan.updatedItems.associateBy { it.id }
+        assertEquals(0, shrinkPlan.shiftedDescendantCount)
+        assertEquals(3000L, shrunk.getValue("c1").endAtMillis)
+        assertEquals(3000L, shrunk.getValue("g1").endAtMillis)
+    }
+
     private fun item(
         id: String,
         parentId: String? = null,

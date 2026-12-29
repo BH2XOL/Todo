@@ -11,6 +11,7 @@ import com.bh2xol.todo.core.model.PomodoroSession
 import com.bh2xol.todo.core.model.Priority
 import com.bh2xol.todo.core.model.RepeatRule
 import com.bh2xol.todo.core.model.TaskStatus
+import com.bh2xol.todo.core.model.TimeCascadePlanner
 import com.bh2xol.todo.core.model.TimeConstraintValidator
 import com.bh2xol.todo.core.model.TimeValidationResult
 import com.bh2xol.todo.core.model.TodoFolder
@@ -26,7 +27,11 @@ import java.time.temporal.TemporalAdjusters
 import java.util.UUID
 
 sealed interface SaveItemResult {
-    data class Success(val item: TodoItem) : SaveItemResult
+    data class Success(
+        val item: TodoItem,
+        val expandedAncestorTitles: List<String> = emptyList(),
+        val shiftedDescendantCount: Int = 0,
+    ) : SaveItemResult
     data class InvalidTime(val reason: TimeValidationResult) : SaveItemResult
 }
 
@@ -132,34 +137,27 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
         }
 
         val all = listAllItems()
-        val byId = all.associateBy { it.id }
-
-        if (item.parentId != null) {
-            val childCheck = TimeConstraintValidator.validateAgainstAncestors(
-                parentId = item.parentId,
-                startAtMillis = item.startAtMillis,
-                endAtMillis = item.endAtMillis,
-                itemsById = byId,
-            )
-            if (childCheck != TimeValidationResult.Valid) {
-                return SaveItemResult.InvalidTime(childCheck)
+        val plan = TimeCascadePlanner.planSave(
+            candidate = item,
+            allItems = all,
+            nowMillis = item.updatedAtMillis,
+        )
+        val ordered = sortItemsTopologically(plan.updatedItems)
+        val db = dbHelper.writableDatabase
+        db.beginTransaction()
+        try {
+            ordered.forEach { target ->
+                upsertRow("todo_items", target.id, target.toValues(), db)
             }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
-
-        if (byId.containsKey(item.id)) {
-            val parentCheck = TimeConstraintValidator.validateParentTimeChange(
-                parentId = item.id,
-                newStartAtMillis = item.startAtMillis,
-                newEndAtMillis = item.endAtMillis,
-                allItems = all,
-            )
-            if (parentCheck != TimeValidationResult.Valid) {
-                return SaveItemResult.InvalidTime(parentCheck)
-            }
-        }
-
-        upsertRow("todo_items", item.id, item.toValues())
-        return SaveItemResult.Success(item)
+        return SaveItemResult.Success(
+            item = item,
+            expandedAncestorTitles = plan.expandedAncestorTitles,
+            shiftedDescendantCount = plan.shiftedDescendantCount,
+        )
     }
 
     fun duplicateSubtree(

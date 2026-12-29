@@ -301,6 +301,18 @@ fun CalendarScreen(
         return when (val res = repository.saveItem(updated)) {
             is SaveItemResult.Success -> {
                 onItemsChanged()
+                val infoMsg = when {
+                    res.expandedAncestorTitles.isNotEmpty() ->
+                        "已同步扩展「${res.expandedAncestorTitles.last()}」时间"
+                    res.shiftedDescendantCount > 0 ->
+                        "已同步顺移 ${res.shiftedDescendantCount} 项子任务"
+                    else -> null
+                }
+                if (infoMsg != null && snackbarHostState != null) {
+                    scope.launch {
+                        snackbarHostState.showSnackbar(infoMsg)
+                    }
+                }
                 true
             }
             is SaveItemResult.InvalidTime -> {
