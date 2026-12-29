@@ -980,6 +980,33 @@ object CalendarProjection {
         val rawTimed = mutableListOf<WeekChildBlock>()
         val twentyFourHoursMs = 24L * 60L * 60L * 1000L
 
+        // Always include scheduled root parent tasks that have children in the top horizontal strip,
+        // just like Month view bars, so users can quickly drag/resize parent task spans in Week Schedule.
+        activeItems
+            .filter { it.parentId == null && it.id in hasChildrenIds && it.startAtMillis != null }
+            .forEach { parent ->
+                repeatOccurrencesInRange(parent, rangeStart, rangeEnd, includeFutureRepeats, zone).forEach { occ ->
+                    if (!occ.isFutureRepeat && !showCompleted && parent.status == TaskStatus.COMPLETED) {
+                        return@forEach
+                    }
+                    rawAllDay.add(
+                        WeekStripEntry(
+                            item = parent,
+                            parentId = parent.id,
+                            parentTitle = null,
+                            rootColorHex = parent.colorHex,
+                            startDate = maxDate(occ.startDate, rangeStart),
+                            endDate = minDate(occ.endDate, rangeEnd),
+                            continuesFromPrevWeek = occ.startDate.isBefore(rangeStart),
+                            continuesToNextWeek = occ.endDate.isAfter(rangeEnd),
+                            isCrossDay = occ.endDate.isAfter(occ.startDate),
+                            isUntimed = false,
+                            isFutureRepeat = occ.isFutureRepeat,
+                        )
+                    )
+                }
+            }
+
         displayItems.forEach { item ->
             val rootParent = resolveRootParent(item, byId)
             val rootColor = rootParent?.colorHex ?: item.colorHex

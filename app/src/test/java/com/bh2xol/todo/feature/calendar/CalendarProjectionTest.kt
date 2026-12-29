@@ -899,4 +899,36 @@ class CalendarProjectionTest {
         assertEquals(listOf(0, 1), subs.map { it.depth })
         assertEquals(listOf("1", "1.1"), subs.map { it.outlineNumber })
     }
+
+    @Test
+    fun `buildTimelineData shows parent task bar in top strip while keeping timed subtasks in 24h grid`() {
+        val days = (0 until 7).map { LocalDate.of(2026, 12, 21).plusDays(it.toLong()) }
+        val parent = TodoItem(
+            id = "p_week",
+            folderId = TodoFolder.ID_INBOX,
+            title = "周度主项目",
+            colorHex = 0xFF0B57D0,
+            startAtMillis = millis(2026, 12, 21, 9, 0),
+            endAtMillis = millis(2026, 12, 25, 18, 0),
+        )
+        val timedSub = TodoItem(
+            id = "c_timed",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "p_week",
+            title = "方案评审",
+            startAtMillis = millis(2026, 12, 22, 14, 0),
+            endAtMillis = millis(2026, 12, 22, 15, 30),
+        )
+
+        val timeline = CalendarProjection.buildTimelineData(
+            days = days,
+            allItems = listOf(parent, timedSub),
+            zone = zone,
+        )
+
+        assertEquals(listOf("p_week"), timeline.allDayEntries.map { it.item.id })
+        assertEquals(LocalDate.of(2026, 12, 21), timeline.allDayEntries.first().startDate)
+        assertEquals(LocalDate.of(2026, 12, 25), timeline.allDayEntries.first().endDate)
+        assertEquals(listOf("c_timed"), timeline.timedBlocks.map { it.childItem.id })
+    }
 }

@@ -2894,8 +2894,11 @@ private fun WeekScheduleView(
                         horizontalAlignment = Alignment.End,
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
+                        val hasParentBars = remember(timeline.allDayEntries) {
+                            timeline.allDayEntries.any { it.item.parentId == null }
+                        }
                         Text(
-                            text = tr("calendar.all_day", "全天"),
+                            text = if (hasParentBars) tr("calendar.parent_strip", "主任务") else tr("calendar.all_day", "全天"),
                             fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                         )
