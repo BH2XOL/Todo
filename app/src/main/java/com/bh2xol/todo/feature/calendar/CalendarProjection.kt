@@ -2,6 +2,7 @@ package com.bh2xol.todo.feature.calendar
 
 import com.bh2xol.todo.core.model.RepeatRule
 import com.bh2xol.todo.core.model.TaskStatus
+import com.bh2xol.todo.core.model.TimeConstraintValidator
 import com.bh2xol.todo.core.model.TodoItem
 import java.time.DayOfWeek
 import java.time.Instant
@@ -41,6 +42,14 @@ data class MonthWeekSpanSlot(
     val laneIndex: Int,
 )
 
+data class DayAgendaSubtask(
+    val item: TodoItem,
+    val depth: Int,
+    val outlineNumber: String,
+    val isOverdue: Boolean,
+    val isFutureRepeat: Boolean = false,
+)
+
 data class DayAgendaEntry(
     val item: TodoItem,
     val parentTitle: String?,
@@ -50,6 +59,7 @@ data class DayAgendaEntry(
     val isMultiDay: Boolean,
     val isOverdue: Boolean,
     val isFutureRepeat: Boolean = false,
+    val subtasks: List<DayAgendaSubtask> = emptyList(),
 )
 
 data class NextTodoDayAgenda(
@@ -753,10 +763,13 @@ object CalendarProjection {
     }
 
     /**
-     * NextTodo-style selected-day agenda:
-     * - Overdue: only when date == today; incomplete items whose endDate < today.
-     * - Scheduled: incomplete items covering [date], plus future repeat occurrences falling on [date].
-     * - Completed: completed items covering [date] OR completed on [date] (deduped).
+     * NextTodo-style selected-day agenda with strict parent-child hierarchy:
+     * - Top-level rows are ALWAYS root tasks (`parentId == null`); subtasks are nested under their root
+     *   in [DayAgendaEntry.subtasks] with outline numbers and depth, never side-by-side with main tasks.
+     * - Overdue: only when date == today; incomplete root tasks whose endDate < today.
+     * - Scheduled: incomplete root tasks covering [date] (or having active subtasks covering [date]),
+     *   plus future repeat occurrences falling on [date].
+     * - Completed: completed root tasks covering [date] OR completed on [date] (deduped).
      */
     fun buildDayAgenda(
         date: LocalDate,
@@ -768,26 +781,55 @@ object CalendarProjection {
     ): NextTodoDayAgenda {
         val byId = allItems.associateBy { it.id }
         val activeItems = allItems.filter { it.status != TaskStatus.ABANDONED }
+        val roots = activeItems.filter { it.parentId == null }
+
+        fun collectSubtasksForRoot(rootId: String, parentIsFutureRepeat: Boolean): List<DayAgendaSubtask> {
+            val outline = TimeConstraintValidator.buildOutline(rootId, activeItems)
+            if (outline.isEmpty()) return emptyList()
+            return outline.mapNotNull { node ->
+                val sub = node.item
+                if (!showCompleted && sub.status == TaskStatus.COMPLETED && !parentIsFutureRepeat) {
+                    return@mapNotNull null
+                }
+                val occs = if (sub.startAtMillis != null) {
+                    repeatOccurrencesInRange(sub, date, date, includeFutureRepeats, zone)
+                } else {
+                    emptyList()
+                }
+                val matchesDate = sub.startAtMillis == null || occs.isNotEmpty() || parentIsFutureRepeat
+                if (!matchesDate) return@mapNotNull null
+                val occ = occs.firstOrNull()
+                val isFuture = parentIsFutureRepeat || (occ?.isFutureRepeat == true)
+                val isOverdue = !isFuture && sub.status == TaskStatus.ACTIVE && occ != null && occ.endDate.isBefore(today)
+                DayAgendaSubtask(
+                    item = sub,
+                    depth = node.depth,
+                    outlineNumber = node.numberLabel,
+                    isOverdue = isOverdue,
+                    isFutureRepeat = isFuture,
+                )
+            }
+        }
 
         val overdue = if (date == today) {
-            activeItems
+            roots
                 .filter { it.status == TaskStatus.ACTIVE && it.startAtMillis != null }
-                .mapNotNull { item ->
-                    val sDate = Instant.ofEpochMilli(item.startAtMillis!!).atZone(zone).toLocalDate()
-                    val eDate = Instant.ofEpochMilli(item.endAtMillis ?: item.startAtMillis)
+                .mapNotNull { root ->
+                    val sDate = Instant.ofEpochMilli(root.startAtMillis!!).atZone(zone).toLocalDate()
+                    val eDate = Instant.ofEpochMilli(root.endAtMillis ?: root.startAtMillis)
                         .atZone(zone)
                         .toLocalDate()
                         .let { if (it.isBefore(sDate)) sDate else it }
                     if (eDate.isBefore(today)) {
-                        val root = resolveRootParent(item, byId)
                         DayAgendaEntry(
-                            item = item,
-                            parentTitle = if (item.parentId != null) root?.title else null,
-                            colorHex = root?.colorHex ?: item.colorHex,
+                            item = root,
+                            parentTitle = null,
+                            colorHex = root.colorHex,
                             startDate = sDate,
                             endDate = eDate,
                             isMultiDay = eDate.isAfter(sDate),
                             isOverdue = true,
+                            subtasks = collectSubtasksForRoot(root.id, parentIsFutureRepeat = false),
                         )
                     } else null
                 }
@@ -800,29 +842,57 @@ object CalendarProjection {
             emptyList()
         }
 
-        val scheduled = mutableListOf<DayAgendaEntry>()
-        activeItems
+        val scheduledByRootId = LinkedHashMap<String, DayAgendaEntry>()
+        roots
             .filter { it.startAtMillis != null }
-            .forEach { item ->
-                val occurrences = repeatOccurrencesInRange(item, date, date, includeFutureRepeats, zone)
+            .forEach { root ->
+                val occurrences = repeatOccurrencesInRange(root, date, date, includeFutureRepeats, zone)
                 occurrences.forEach { occ ->
-                    if (!occ.isFutureRepeat && item.status != TaskStatus.ACTIVE) return@forEach
-                    val root = resolveRootParent(item, byId)
-                    scheduled.add(
+                    if (!occ.isFutureRepeat && root.status != TaskStatus.ACTIVE) return@forEach
+                    scheduledByRootId.putIfAbsent(
+                        root.id,
                         DayAgendaEntry(
-                            item = item,
-                            parentTitle = if (item.parentId != null) root?.title else null,
-                            colorHex = root?.colorHex ?: item.colorHex,
+                            item = root,
+                            parentTitle = null,
+                            colorHex = root.colorHex,
                             startDate = occ.startDate,
                             endDate = occ.endDate,
                             isMultiDay = occ.endDate.isAfter(occ.startDate),
                             isOverdue = !occ.isFutureRepeat && occ.endDate.isBefore(today),
                             isFutureRepeat = occ.isFutureRepeat,
-                        )
+                            subtasks = collectSubtasksForRoot(root.id, parentIsFutureRepeat = occ.isFutureRepeat),
+                        ),
                     )
                 }
             }
-        scheduled.sortWith(
+
+        // If a subtask is scheduled on [date] while its active root parent wasn't directly matched,
+        // still group it under its root parent so subtasks never float alongside main tasks.
+        activeItems
+            .filter { it.parentId != null && it.startAtMillis != null }
+            .forEach { sub ->
+                val occs = repeatOccurrencesInRange(sub, date, date, includeFutureRepeats, zone)
+                val matchingOcc = occs.firstOrNull { it.isFutureRepeat || sub.status == TaskStatus.ACTIVE } ?: return@forEach
+                val root = resolveRootParent(sub, byId) ?: return@forEach
+                if (root.status != TaskStatus.ACTIVE || root.id in scheduledByRootId) return@forEach
+                val sDate = root.startAtMillis?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                val eDate = (root.endAtMillis ?: root.startAtMillis)?.let {
+                    Instant.ofEpochMilli(it).atZone(zone).toLocalDate()
+                }
+                scheduledByRootId[root.id] = DayAgendaEntry(
+                    item = root,
+                    parentTitle = null,
+                    colorHex = root.colorHex,
+                    startDate = sDate,
+                    endDate = eDate,
+                    isMultiDay = sDate != null && eDate != null && eDate.isAfter(sDate),
+                    isOverdue = !matchingOcc.isFutureRepeat && eDate != null && eDate.isBefore(today),
+                    isFutureRepeat = matchingOcc.isFutureRepeat,
+                    subtasks = collectSubtasksForRoot(root.id, parentIsFutureRepeat = matchingOcc.isFutureRepeat),
+                )
+            }
+
+        val scheduled = scheduledByRootId.values.sortedWith(
             compareBy<DayAgendaEntry> { it.isFutureRepeat }
                 .thenByDescending { it.isMultiDay }
                 .thenBy { it.item.startAtMillis ?: Long.MAX_VALUE }
@@ -833,34 +903,34 @@ object CalendarProjection {
 
         val completed = if (showCompleted) {
             val seen = HashSet<String>()
-            activeItems
+            roots
                 .filter { it.status == TaskStatus.COMPLETED }
-                .mapNotNull { item ->
-                    val coversDate = if (item.startAtMillis != null) {
-                        val sDate = Instant.ofEpochMilli(item.startAtMillis).atZone(zone).toLocalDate()
-                        val eDate = Instant.ofEpochMilli(item.endAtMillis ?: item.startAtMillis)
+                .mapNotNull { root ->
+                    val coversDate = if (root.startAtMillis != null) {
+                        val sDate = Instant.ofEpochMilli(root.startAtMillis).atZone(zone).toLocalDate()
+                        val eDate = Instant.ofEpochMilli(root.endAtMillis ?: root.startAtMillis)
                             .atZone(zone)
                             .toLocalDate()
                             .let { if (it.isBefore(sDate)) sDate else it }
                         !date.isBefore(sDate) && !date.isAfter(eDate)
                     } else false
-                    val completedDate = item.completedAtMillis?.let {
+                    val completedDate = root.completedAtMillis?.let {
                         Instant.ofEpochMilli(it).atZone(zone).toLocalDate()
                     }
-                    if ((coversDate || completedDate == date) && seen.add(item.id)) {
-                        val root = resolveRootParent(item, byId)
-                        val sDate = item.startAtMillis?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
-                        val eDate = (item.endAtMillis ?: item.startAtMillis)?.let {
+                    if ((coversDate || completedDate == date) && seen.add(root.id)) {
+                        val sDate = root.startAtMillis?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                        val eDate = (root.endAtMillis ?: root.startAtMillis)?.let {
                             Instant.ofEpochMilli(it).atZone(zone).toLocalDate()
                         }
                         DayAgendaEntry(
-                            item = item,
-                            parentTitle = if (item.parentId != null) root?.title else null,
-                            colorHex = root?.colorHex ?: item.colorHex,
+                            item = root,
+                            parentTitle = null,
+                            colorHex = root.colorHex,
                             startDate = sDate,
                             endDate = eDate,
                             isMultiDay = sDate != null && eDate != null && eDate.isAfter(sDate),
                             isOverdue = false,
+                            subtasks = collectSubtasksForRoot(root.id, parentIsFutureRepeat = false),
                         )
                     } else null
                 }

@@ -2250,7 +2250,7 @@ private fun MonthParentBarsView(
             // Mode B: NextTodo Compact Heatmap + Dots Month Grid + Bottom Selected-Day Agenda
             val dayDotsMap = remember(gridFirst, gridLast, folderScopedItems, showCompleted, showFutureRepeats, today, zone) {
                 val map = HashMap<LocalDate, MutableList<Pair<Long, Boolean>>>()
-                folderScopedItems.filter { it.startAtMillis != null }.forEach { item ->
+                folderScopedItems.filter { it.parentId == null && it.startAtMillis != null }.forEach { item ->
                     CalendarProjection.repeatOccurrencesInRange(item, gridFirst, gridLast, showFutureRepeats, zone).forEach { occ ->
                         if (!occ.isFutureRepeat && !showCompleted && item.status == TaskStatus.COMPLETED) return@forEach
                         val isOverdue = !occ.isFutureRepeat && item.status == TaskStatus.ACTIVE && occ.endDate.isBefore(today)

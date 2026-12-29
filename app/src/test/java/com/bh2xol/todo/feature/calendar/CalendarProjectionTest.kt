@@ -856,4 +856,47 @@ class CalendarProjectionTest {
         assertEquals(1, timeline.timedBlocks.count { !it.isFutureRepeat })
         assertEquals(6, timeline.timedBlocks.count { it.isFutureRepeat })
     }
+
+    @Test
+    fun `buildDayAgenda nests subtasks under root parent and never lists them alongside main tasks`() {
+        val today = LocalDate.of(2026, 12, 22)
+        val root = TodoItem(
+            id = "root_1",
+            folderId = TodoFolder.ID_INBOX,
+            title = "主任务",
+            startAtMillis = millis(2026, 12, 22, 9, 0),
+            endAtMillis = millis(2026, 12, 22, 18, 0),
+        )
+        val child = TodoItem(
+            id = "child_1",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "root_1",
+            title = "一级子任务",
+            startAtMillis = millis(2026, 12, 22, 10, 0),
+            endAtMillis = millis(2026, 12, 22, 12, 0),
+        )
+        val grandChild = TodoItem(
+            id = "grand_1",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "child_1",
+            title = "二级孙任务",
+            startAtMillis = millis(2026, 12, 22, 10, 30),
+            endAtMillis = millis(2026, 12, 22, 11, 30),
+        )
+
+        val agenda = CalendarProjection.buildDayAgenda(
+            date = today,
+            allItems = listOf(root, child, grandChild),
+            today = today,
+            showCompleted = true,
+            zone = zone,
+        )
+
+        // Only the root parent appears at top level — never child or grandchild side-by-side
+        assertEquals(listOf("root_1"), agenda.scheduled.map { it.item.id })
+        val subs = agenda.scheduled.first().subtasks
+        assertEquals(listOf("child_1", "grand_1"), subs.map { it.item.id })
+        assertEquals(listOf(0, 1), subs.map { it.depth })
+        assertEquals(listOf("1", "1.1"), subs.map { it.outlineNumber })
+    }
 }

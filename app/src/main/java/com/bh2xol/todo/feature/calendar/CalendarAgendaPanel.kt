@@ -241,8 +241,8 @@ internal fun SelectedDayAgendaPanel(
                                 entry = entry,
                                 folderName = folderNames[entry.item.folderId],
                                 use24Hour = use24Hour,
-                                onToggleComplete = { onToggleComplete(entry.item) },
-                                onClick = { onInspectItem(entry.item) },
+                                onToggleComplete = onToggleComplete,
+                                onInspectItem = onInspectItem,
                             )
                         }
                     }
@@ -261,8 +261,8 @@ internal fun SelectedDayAgendaPanel(
                             entry = entry,
                             folderName = folderNames[entry.item.folderId],
                             use24Hour = use24Hour,
-                            onToggleComplete = { onToggleComplete(entry.item) },
-                            onClick = { onInspectItem(entry.item) },
+                            onToggleComplete = onToggleComplete,
+                            onInspectItem = onInspectItem,
                         )
                     }
                 }
@@ -280,8 +280,8 @@ internal fun SelectedDayAgendaPanel(
                             entry = entry,
                             folderName = folderNames[entry.item.folderId],
                             use24Hour = use24Hour,
-                            onToggleComplete = { onToggleComplete(entry.item) },
-                            onClick = { onInspectItem(entry.item) },
+                            onToggleComplete = onToggleComplete,
+                            onInspectItem = onInspectItem,
                         )
                     }
                 }
@@ -295,8 +295,8 @@ private fun DayAgendaItemRow(
     entry: DayAgendaEntry,
     folderName: String?,
     use24Hour: Boolean,
-    onToggleComplete: () -> Unit,
-    onClick: () -> Unit,
+    onToggleComplete: (TodoItem) -> Unit,
+    onInspectItem: (TodoItem) -> Unit,
 ) {
     val item = entry.item
     val isDone = !entry.isFutureRepeat && item.status == TaskStatus.COMPLETED
@@ -336,73 +336,164 @@ private fun DayAgendaItemRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
+            .clip(RoundedCornerShape(10.dp)),
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isDone || entry.isFutureRepeat) 0.48f else 0.75f),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
                 modifier = Modifier
-                    .size(18.dp)
-                    .clip(CircleShape)
-                    .background(if (isDone) accent.copy(alpha = 0.22f) else Color.Transparent)
-                    .border(
-                        width = 1.5.dp,
-                        color = accent.copy(alpha = when {
-                            entry.isFutureRepeat -> 0.42f
-                            isDone -> 0.55f
-                            else -> 0.85f
-                        }),
-                        shape = CircleShape,
-                    )
-                    .then(
-                        if (!entry.isFutureRepeat) Modifier.clickable(onClick = onToggleComplete)
-                        else Modifier
-                    ),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .clickable { onInspectItem(item) }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (isDone) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(12.dp),
-                    )
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(if (isDone) accent.copy(alpha = 0.22f) else Color.Transparent)
+                        .border(
+                            width = 1.5.dp,
+                            color = accent.copy(alpha = when {
+                                entry.isFutureRepeat -> 0.42f
+                                isDone -> 0.55f
+                                else -> 0.85f
+                            }),
+                            shape = CircleShape,
+                        )
+                        .then(
+                            if (!entry.isFutureRepeat) Modifier.clickable { onToggleComplete(item) }
+                            else Modifier
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isDone) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
                 }
-            }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (isDone) FontWeight.Normal else FontWeight.Medium,
-                    color = if (isDone) {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                    } else if (entry.isOverdue) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (subtitleParts.isNotEmpty()) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = subtitleParts.joinToString(" · "),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        text = item.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (isDone) FontWeight.Normal else FontWeight.Medium,
+                        color = if (isDone) {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        } else if (entry.isOverdue) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (subtitleParts.isNotEmpty()) {
+                        Text(
+                            text = subtitleParts.joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            // Indented subtasks nested strictly underneath their parent main task
+            if (entry.subtasks.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 26.dp, end = 10.dp, bottom = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    entry.subtasks.forEach { sub ->
+                        val subDone = !sub.isFutureRepeat && sub.item.status == TaskStatus.COMPLETED
+                        val indentDp = (sub.depth.coerceIn(0, 3) * 14).dp
+                        val subTime = remember(sub.item.startAtMillis, sub.item.endAtMillis, use24Hour) {
+                            val s = sub.item.startAtMillis ?: return@remember null
+                            val e = sub.item.endAtMillis
+                            val zone = ZoneId.systemDefault()
+                            val sz = Instant.ofEpochMilli(s).atZone(zone)
+                            if (e != null && e > s) {
+                                val ez = Instant.ofEpochMilli(e).atZone(zone)
+                                "${AppTimeFormatter.formatHourMinute(sz.hour, sz.minute, use24Hour)}–${AppTimeFormatter.formatHourMinute(ez.hour, ez.minute, use24Hour)}"
+                            } else {
+                                AppTimeFormatter.formatHourMinute(sz.hour, sz.minute, use24Hour)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = indentDp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onInspectItem(sub.item) }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .clip(CircleShape)
+                                    .background(if (subDone) accent.copy(alpha = 0.2f) else Color.Transparent)
+                                    .border(
+                                        width = 1.2.dp,
+                                        color = accent.copy(alpha = if (sub.isFutureRepeat) 0.35f else 0.7f),
+                                        shape = CircleShape,
+                                    )
+                                    .then(
+                                        if (!sub.isFutureRepeat) Modifier.clickable { onToggleComplete(sub.item) }
+                                        else Modifier
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (subDone) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(10.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = sub.outlineNumber,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            )
+                            Text(
+                                text = sub.item.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (subDone) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                textDecoration = if (subDone) TextDecoration.LineThrough else TextDecoration.None,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (!subTime.isNullOrBlank()) {
+                                Text(
+                                    text = subTime,
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
