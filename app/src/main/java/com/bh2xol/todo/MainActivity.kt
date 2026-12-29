@@ -680,7 +680,7 @@ fun TodoRootApp() {
                                                     repository.emptyTrash()
                                                 }
                                                 dataVersion++
-                                                snackbarHostState.showSnackbar("已清空垃圾桶")
+                                                snackbarHostState.showSnackbar("已清空最近删除")
                                             }
                                         },
                                         modifier = bodyMod,

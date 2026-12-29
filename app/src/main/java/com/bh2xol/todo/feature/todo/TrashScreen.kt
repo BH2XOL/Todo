@@ -166,7 +166,7 @@ fun TrashScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = tr("todo.trash", "垃圾桶"),
+                            text = tr("todo.trash", "最近删除"),
                             style = if (isCompactPhone) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -280,7 +280,7 @@ fun TrashScreen(
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = tr("todo.empty_trash", "清空垃圾桶"),
+                                text = tr("todo.empty_trash", "清空最近删除"),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.error,
@@ -409,7 +409,7 @@ fun TrashScreen(
                             modifier = Modifier.size(52.dp),
                         )
                         Text(
-                            text = tr("todo.trash_empty_title", "垃圾桶是空的"),
+                            text = tr("todo.trash_empty_title", "最近删除为空"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -535,10 +535,10 @@ fun TrashScreen(
     if (confirmEmpty) {
         AppAlertDialog(
             onDismissRequest = { confirmEmpty = false },
-            title = { Text(tr("todo.empty_trash_title", "清空垃圾桶？")) },
+            title = { Text(tr("todo.empty_trash_title", "清空最近删除？")) },
             text = {
                 Text(
-                    text = tr("todo.empty_trash_confirm", "将彻底删除垃圾桶里的全部 ${entries.size} 项记录，无法再恢复。"),
+                    text = tr("todo.empty_trash_confirm", "将彻底删除最近删除里的全部 ${entries.size} 项记录，无法再恢复。"),
                     style = MaterialTheme.typography.bodySmall,
                 )
             },
@@ -571,7 +571,7 @@ fun TrashScreen(
             title = { Text("彻底删除所选 $count 项？") },
             text = {
                 Text(
-                    text = "这些任务将从垃圾桶中永久移除，无法再恢复。",
+                    text = "这些任务将从最近删除中永久移除，无法再恢复。",
                     style = MaterialTheme.typography.bodySmall,
                 )
             },

@@ -91,6 +91,7 @@ import com.bh2xol.todo.core.db.SaveItemResult
 import com.bh2xol.todo.core.db.TodoRepository
 import com.bh2xol.todo.core.i18n.tr
 import com.bh2xol.todo.core.model.TaskStatus
+import com.bh2xol.todo.core.model.TimeCascadePlanner
 import com.bh2xol.todo.core.model.TimeValidationResult
 import com.bh2xol.todo.core.model.TodoFolder
 import com.bh2xol.todo.core.model.TodoItem
@@ -101,6 +102,7 @@ import com.bh2xol.todo.core.ui.AppSpacing
 import com.bh2xol.todo.core.ui.LocalAppSnackbarHostState
 import com.bh2xol.todo.core.ui.LocalIsCompactPhone
 import com.bh2xol.todo.core.ui.cardSurfaceColor
+import com.bh2xol.todo.core.ui.showUndoSnackbar
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -297,7 +299,23 @@ fun CalendarScreen(
         }
     }
 
+    val undoActionLabel = tr("action.undo", "撤销")
+
     fun saveItemWithConflictToast(updated: TodoItem): Boolean {
+        val beforeById = allItems.associateBy { it.id }
+        val beforeItem = beforeById[updated.id]
+        val timeChanged = beforeItem != null && (
+            beforeItem.startAtMillis != updated.startAtMillis ||
+                beforeItem.endAtMillis != updated.endAtMillis
+            )
+        val beforeSnapshot = if (timeChanged) {
+            TimeCascadePlanner.planSave(updated, allItems)
+                .updatedItems
+                .mapNotNull { beforeById[it.id] }
+        } else {
+            emptyList()
+        }
+
         return when (val res = repository.saveItem(updated)) {
             is SaveItemResult.Success -> {
                 onItemsChanged()
@@ -306,11 +324,24 @@ fun CalendarScreen(
                         "已同步扩展「${res.expandedAncestorTitles.last()}」时间"
                     res.shiftedDescendantCount > 0 ->
                         "已同步顺移 ${res.shiftedDescendantCount} 项子任务"
+                    timeChanged ->
+                        "已调整「${updated.title}」时间"
                     else -> null
                 }
                 if (infoMsg != null && snackbarHostState != null) {
                     scope.launch {
-                        snackbarHostState.showSnackbar(infoMsg)
+                        if (beforeSnapshot.isNotEmpty()) {
+                            snackbarHostState.showUndoSnackbar(
+                                message = infoMsg,
+                                actionLabel = undoActionLabel,
+                                onUndo = {
+                                    repository.restoreItemSubtree(beforeSnapshot)
+                                    onItemsChanged()
+                                },
+                            )
+                        } else {
+                            snackbarHostState.showSnackbar(infoMsg)
+                        }
                     }
                 }
                 true
@@ -3031,7 +3062,8 @@ private fun WeekScheduleView(
                 modifier = Modifier
                     .fillMaxSize()
                     .onGloballyPositioned { gridViewportCoords = it }
-                    .verticalScroll(scrollState, enabled = !scrollLocked),
+                    .verticalScroll(scrollState, enabled = !scrollLocked)
+                    .padding(bottom = 14.dp),
             ) {
                 // Left time axis with current-time label
                 Box(
@@ -3061,6 +3093,7 @@ private fun WeekScheduleView(
                     }
                     if (todayInWeek) {
                         val nowTop = hourHeight * (nowMinutes / 60f)
+                        val maxLabelTop = (hourHeight * 24 - 14.dp).coerceAtLeast(0.dp)
                         Text(
                             text = "%02d:%02d".format(nowTime.hour, nowTime.minute),
                             fontSize = 10.sp,
@@ -3069,7 +3102,7 @@ private fun WeekScheduleView(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(end = 5.dp)
-                                .offset(y = (nowTop - 7.dp).coerceAtLeast(0.dp)),
+                                .offset(y = (nowTop - 7.dp).coerceIn(0.dp, maxLabelTop)),
                         )
                     }
                 }

@@ -256,7 +256,7 @@ fun TodoDirectoryPane(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = tr("todo.trash", "垃圾桶"),
+                                    contentDescription = tr("todo.trash", "最近删除"),
                                     tint = if (trashSelected) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
@@ -265,7 +265,7 @@ fun TodoDirectoryPane(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
-                                    text = tr("todo.trash", "垃圾桶"),
+                                    text = tr("todo.trash", "最近删除"),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (trashSelected) FontWeight.SemiBold else FontWeight.Normal,
                                     color = if (trashSelected) {
