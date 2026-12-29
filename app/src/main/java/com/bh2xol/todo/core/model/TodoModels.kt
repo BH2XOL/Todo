@@ -121,6 +121,14 @@ data class TodoItem(
     }
 }
 
+data class TrashedTaskEntry(
+    val rootDeletedId: String,
+    val item: TodoItem,
+    val originalFolderName: String,
+    val deletedAtMillis: Long,
+    val subtaskCount: Int,
+)
+
 data class PomodoroSession(
     val id: String,
     val taskId: String?,

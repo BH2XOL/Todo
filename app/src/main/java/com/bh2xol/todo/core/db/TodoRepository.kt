@@ -15,6 +15,7 @@ import com.bh2xol.todo.core.model.TimeConstraintValidator
 import com.bh2xol.todo.core.model.TimeValidationResult
 import com.bh2xol.todo.core.model.TodoFolder
 import com.bh2xol.todo.core.model.TodoItem
+import com.bh2xol.todo.core.model.TrashedTaskEntry
 import org.json.JSONArray
 import java.time.DayOfWeek
 import java.time.Instant
@@ -71,7 +72,33 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
         if (folderId == TodoFolder.ID_TODAY || folderId == TodoFolder.ID_INBOX || folderId == TodoFolder.ID_SUBSCRIBED_CALENDAR) {
             return
         }
-        dbHelper.writableDatabase.delete("folders", "id = ?", arrayOf(folderId))
+        val all = listAllItems()
+        val folderName = listFolders(includeHidden = true).firstOrNull { it.id == folderId }?.name.orEmpty()
+        val now = System.currentTimeMillis()
+        val rootsInFolder = all.filter { it.folderId == folderId && it.parentId == null }
+        val db = dbHelper.writableDatabase
+        db.beginTransaction()
+        try {
+            rootsInFolder.forEach { root ->
+                val subtree = listOf(root) + TimeConstraintValidator.collectDescendants(root.id, all)
+                subtree.forEach { item ->
+                    db.insertWithOnConflict(
+                        "trashed_items",
+                        null,
+                        item.toTrashValues(
+                            originalFolderName = folderName,
+                            rootDeletedId = root.id,
+                            deletedAtMillis = now,
+                        ),
+                        SQLiteDatabase.CONFLICT_REPLACE,
+                    )
+                }
+            }
+            db.delete("folders", "id = ?", arrayOf(folderId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun listAllItems(): List<TodoItem> {
@@ -193,7 +220,34 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
     }
 
     fun deleteItemCascade(itemId: String) {
-        dbHelper.writableDatabase.delete("todo_items", "id = ?", arrayOf(itemId))
+        val all = listAllItems()
+        val root = all.firstOrNull { it.id == itemId }
+        val db = dbHelper.writableDatabase
+        db.beginTransaction()
+        try {
+            if (root != null) {
+                val folderName = listFolders(includeHidden = true)
+                    .firstOrNull { it.id == root.folderId }?.name.orEmpty()
+                val now = System.currentTimeMillis()
+                val subtree = listOf(root) + TimeConstraintValidator.collectDescendants(root.id, all)
+                subtree.forEach { item ->
+                    db.insertWithOnConflict(
+                        "trashed_items",
+                        null,
+                        item.toTrashValues(
+                            originalFolderName = folderName,
+                            rootDeletedId = root.id,
+                            deletedAtMillis = now,
+                        ),
+                        SQLiteDatabase.CONFLICT_REPLACE,
+                    )
+                }
+            }
+            db.delete("todo_items", "id = ?", arrayOf(itemId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     /**
@@ -211,11 +265,101 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
         try {
             ordered.forEach { item ->
                 upsertRow("todo_items", item.id, item.toValues(), db)
+                db.delete("trashed_items", "id = ?", arrayOf(item.id))
             }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
+    }
+
+    fun listTrashedEntries(): List<TrashedTaskEntry> {
+        val allTrashed = mutableListOf<Triple<TodoItem, String, Pair<String, Long>>>()
+        dbHelper.readableDatabase.query(
+            "trashed_items",
+            null,
+            null,
+            null,
+            null,
+            null,
+            "deleted_at_millis DESC, created_at_millis DESC",
+        ).use { c ->
+            while (c.moveToNext()) {
+                val item = c.toTrashedTodoItem()
+                val folderName = c.getString(c.getColumnIndexOrThrow("original_folder_name")) ?: ""
+                val rootDeletedId = c.getString(c.getColumnIndexOrThrow("root_deleted_id"))
+                val deletedAt = c.getLong(c.getColumnIndexOrThrow("deleted_at_millis"))
+                allTrashed.add(Triple(item, folderName, rootDeletedId to deletedAt))
+            }
+        }
+        val grouped = allTrashed.groupBy { it.third.first }
+        return grouped.entries.mapNotNull { (rootId, rows) ->
+            val rootRow = rows.firstOrNull { it.first.id == rootId } ?: rows.firstOrNull() ?: return@mapNotNull null
+            TrashedTaskEntry(
+                rootDeletedId = rootId,
+                item = rootRow.first,
+                originalFolderName = rootRow.second,
+                deletedAtMillis = rootRow.third.second,
+                subtaskCount = (rows.size - 1).coerceAtLeast(0),
+            )
+        }.sortedByDescending { it.deletedAtMillis }
+    }
+
+    fun restoreFromTrash(rootDeletedId: String, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val rows = mutableListOf<TodoItem>()
+        dbHelper.readableDatabase.query(
+            "trashed_items",
+            null,
+            "root_deleted_id = ?",
+            arrayOf(rootDeletedId),
+            null,
+            null,
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                rows.add(c.toTrashedTodoItem())
+            }
+        }
+        if (rows.isEmpty()) return false
+
+        val validFolderIds = listFolders(includeHidden = true).map { it.id }.toSet()
+        val existingIds = listAllItems().map { it.id }.toSet()
+        val restoredIds = rows.map { it.id }.toSet()
+
+        val normalized = rows.map { item ->
+            val targetFolder = if (item.folderId in validFolderIds) item.folderId else TodoFolder.ID_INBOX
+            val targetParent = if (item.parentId != null && (item.parentId in existingIds || item.parentId in restoredIds)) {
+                item.parentId
+            } else {
+                null
+            }
+            item.copy(
+                folderId = targetFolder,
+                parentId = targetParent,
+                updatedAtMillis = nowMillis,
+            )
+        }
+        val ordered = sortItemsTopologically(normalized)
+        val db = dbHelper.writableDatabase
+        db.beginTransaction()
+        try {
+            ordered.forEach { item ->
+                upsertRow("todo_items", item.id, item.toValues(), db)
+            }
+            db.delete("trashed_items", "root_deleted_id = ?", arrayOf(rootDeletedId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return true
+    }
+
+    fun permanentlyDeleteFromTrash(rootDeletedId: String) {
+        dbHelper.writableDatabase.delete("trashed_items", "root_deleted_id = ?", arrayOf(rootDeletedId))
+    }
+
+    fun emptyTrash() {
+        dbHelper.writableDatabase.delete("trashed_items", null, null)
     }
 
     /**
@@ -709,6 +853,80 @@ class TodoRepository(private val dbHelper: TodoDatabaseHelper) {
         return TodoItem(
             id = getString(getColumnIndexOrThrow("id")),
             folderId = getString(getColumnIndexOrThrow("folder_id")),
+            parentId = optNullableString("parent_id"),
+            title = getString(getColumnIndexOrThrow("title")),
+            note = getString(getColumnIndexOrThrow("note")),
+            isNoteMode = getInt(getColumnIndexOrThrow("is_note_mode")) == 1,
+            priority = Priority.fromRank(getInt(getColumnIndexOrThrow("priority_rank"))),
+            status = runCatching { TaskStatus.valueOf(getString(getColumnIndexOrThrow("status"))) }
+                .getOrDefault(TaskStatus.ACTIVE),
+            isPinned = getInt(getColumnIndexOrThrow("is_pinned")) == 1,
+            colorHex = getLong(getColumnIndexOrThrow("color_hex")),
+            startAtMillis = optNullableLong("start_at_millis"),
+            endAtMillis = optNullableLong("end_at_millis"),
+            isRangeMode = getInt(getColumnIndexOrThrow("is_range_mode")) == 1,
+            reminderAtMillis = optNullableLong("reminder_at_millis"),
+            repeatRule = runCatching { RepeatRule.valueOf(getString(getColumnIndexOrThrow("repeat_rule"))) }
+                .getOrDefault(RepeatRule.NONE),
+            tags = parseStringArray(getString(getColumnIndexOrThrow("tags_json"))),
+            attachments = parseStringArray(getString(getColumnIndexOrThrow("attachments_json"))),
+            sortOrder = getInt(getColumnIndexOrThrow("sort_order")),
+            completedAtMillis = optNullableLong("completed_at_millis"),
+            createdAtMillis = getLong(getColumnIndexOrThrow("created_at_millis")),
+            updatedAtMillis = getLong(getColumnIndexOrThrow("updated_at_millis")),
+        )
+    }
+
+    private fun TodoItem.toTrashValues(
+        originalFolderName: String,
+        rootDeletedId: String,
+        deletedAtMillis: Long,
+    ) = ContentValues().apply {
+        put("id", id)
+        put("original_folder_id", folderId)
+        put("original_folder_name", originalFolderName)
+        if (parentId != null) put("parent_id", parentId) else putNull("parent_id")
+        put("root_deleted_id", rootDeletedId)
+        put("title", title)
+        put("note", note)
+        put("is_note_mode", if (isNoteMode) 1 else 0)
+        put("priority_rank", priority.rank)
+        put("status", status.name)
+        put("is_pinned", if (isPinned) 1 else 0)
+        put("color_hex", colorHex)
+        if (startAtMillis != null) put("start_at_millis", startAtMillis) else putNull("start_at_millis")
+        if (endAtMillis != null) put("end_at_millis", endAtMillis) else putNull("end_at_millis")
+        put("is_range_mode", if (isRangeMode) 1 else 0)
+        if (reminderAtMillis != null) put("reminder_at_millis", reminderAtMillis) else putNull("reminder_at_millis")
+        put("repeat_rule", repeatRule.name)
+        put("tags_json", JSONArray(tags).toString())
+        put("attachments_json", JSONArray(attachments).toString())
+        put("sort_order", sortOrder)
+        if (completedAtMillis != null) put("completed_at_millis", completedAtMillis) else putNull("completed_at_millis")
+        put("created_at_millis", createdAtMillis)
+        put("updated_at_millis", updatedAtMillis)
+        put("deleted_at_millis", deletedAtMillis)
+    }
+
+    private fun Cursor.toTrashedTodoItem(): TodoItem {
+        fun optNullableLong(col: String): Long? {
+            val idx = getColumnIndexOrThrow(col)
+            return if (isNull(idx)) null else getLong(idx)
+        }
+
+        fun optNullableString(col: String): String? {
+            val idx = getColumnIndexOrThrow(col)
+            return if (isNull(idx)) null else getString(idx)
+        }
+
+        fun parseStringArray(raw: String): List<String> = runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) { i -> arr.optString(i) }.filter { it.isNotBlank() }
+        }.getOrDefault(emptyList())
+
+        return TodoItem(
+            id = getString(getColumnIndexOrThrow("id")),
+            folderId = getString(getColumnIndexOrThrow("original_folder_id")),
             parentId = optNullableString("parent_id"),
             title = getString(getColumnIndexOrThrow("title")),
             note = getString(getColumnIndexOrThrow("note")),

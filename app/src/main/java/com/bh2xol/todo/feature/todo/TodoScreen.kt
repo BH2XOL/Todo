@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DateRange
@@ -114,6 +115,8 @@ fun TodoDirectoryPane(
     onRenameFolder: (String, String) -> Unit,
     onDeleteFolder: (String) -> Unit,
     modifier: Modifier = Modifier,
+    trashedCount: Int = 0,
+    onOpenTrash: (() -> Unit)? = null,
 ) {
     var showCreateFolder by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
@@ -227,6 +230,48 @@ fun TodoDirectoryPane(
                             },
                             onRequestDelete = { deleteTarget = folder },
                         )
+                    }
+                }
+
+                if (onOpenTrash != null) {
+                    item(key = "section_trash") {
+                        Spacer(Modifier.height(AppSpacing.md))
+                        Surface(
+                            onClick = onOpenTrash,
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.Transparent,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = AppSpacing.md, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = tr("todo.trash", "垃圾桶"),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = tr("todo.trash", "垃圾桶"),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (trashedCount > 0) {
+                                    Text(
+                                        text = trashedCount.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

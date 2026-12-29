@@ -122,6 +122,8 @@ class TodoDatabaseHelper(
             """.trimIndent()
         )
 
+        createTrashTable(db)
+
         seedDefaultFolders(db)
     }
 
@@ -136,6 +138,44 @@ class TodoDatabaseHelper(
                 """.trimIndent()
             )
         }
+        if (oldVersion < 3) {
+            createTrashTable(db)
+        }
+    }
+
+    private fun createTrashTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS trashed_items (
+                id TEXT PRIMARY KEY,
+                original_folder_id TEXT NOT NULL,
+                original_folder_name TEXT NOT NULL DEFAULT '',
+                parent_id TEXT NULL,
+                root_deleted_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                is_note_mode INTEGER NOT NULL DEFAULT 0,
+                priority_rank INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                color_hex INTEGER NOT NULL DEFAULT 4278933456,
+                start_at_millis INTEGER NULL,
+                end_at_millis INTEGER NULL,
+                is_range_mode INTEGER NOT NULL DEFAULT 0,
+                reminder_at_millis INTEGER NULL,
+                repeat_rule TEXT NOT NULL DEFAULT 'NONE',
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                attachments_json TEXT NOT NULL DEFAULT '[]',
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                completed_at_millis INTEGER NULL,
+                created_at_millis INTEGER NOT NULL,
+                updated_at_millis INTEGER NOT NULL,
+                deleted_at_millis INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_trashed_deleted_at ON trashed_items(deleted_at_millis DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_trashed_root ON trashed_items(root_deleted_id)")
     }
 
     private fun seedDefaultFolders(db: SQLiteDatabase) {
@@ -179,6 +219,6 @@ class TodoDatabaseHelper(
 
     companion object {
         const val DEFAULT_DB_NAME = "todo_local.db"
-        const val DB_VERSION = 2
+        const val DB_VERSION = 3
     }
 }
