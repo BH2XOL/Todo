@@ -82,6 +82,8 @@ fun SwipeableIdeaCard(
     onRequestDelete: () -> Unit,
     onRequestDate: () -> Unit,
     modifier: Modifier = Modifier,
+    parentBadgeLabel: String? = null,
+    accentColorHexOverride: Long? = null,
 ) {
     val density = LocalDensity.current
     val maxLeftRevealPx = with(density) { 156.dp.toPx() }
@@ -108,7 +110,7 @@ fun SwipeableIdeaCard(
     val isEnglish = LocalI18n.current.pack?.locale?.startsWith("en", ignoreCase = true) == true
     val cardAlpha = if (dimCompleted && isDone) 0.55f else 1f
     val completeGreen = Color(0xFF16A34A)
-    val itemAccent = accessibleAccentColor(item.colorHex)
+    val itemAccent = accessibleAccentColor(accentColorHexOverride ?: item.colorHex)
     val completeLabel = tr("action.complete", "完成")
     val uncompleteLabel = if (item.status == TaskStatus.ABANDONED) {
         tr("action.restart", "恢复待办")
@@ -291,6 +293,13 @@ fun SwipeableIdeaCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
+                        if (!parentBadgeLabel.isNullOrBlank()) {
+                            AppSoftBadge(
+                                text = parentBadgeLabel,
+                                containerColor = itemAccent.copy(alpha = 0.12f),
+                                contentColor = itemAccent,
+                            )
+                        }
                         if (item.isPinned) {
                             AppSoftBadge(
                                 text = pinLabel,

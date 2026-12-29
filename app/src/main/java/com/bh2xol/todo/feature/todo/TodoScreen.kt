@@ -72,6 +72,7 @@ import com.bh2xol.todo.core.model.FolderKind
 import com.bh2xol.todo.core.model.TaskStatus
 import com.bh2xol.todo.core.model.TimeConstraintValidator
 import com.bh2xol.todo.core.model.TimeValidationResult
+import com.bh2xol.todo.core.model.TodayTaskProjection
 import com.bh2xol.todo.core.model.TodoFolder
 import com.bh2xol.todo.core.model.TodoItem
 import com.bh2xol.todo.core.theme.LocalTodoThemePack
@@ -133,13 +134,12 @@ fun TodoDirectoryPane(
             .atZone(ZoneId.systemDefault())
             .toInstant()
             .toEpochMilli()
+        val todayActiveCount = TodayTaskProjection.collectTodayItems(allItems, todayEnd)
+            .count { !it.status.isDoneOrAbandoned }
         val activeTopLevel = allItems.filter { it.parentId == null && !it.status.isDoneOrAbandoned }
         folders.associate { folder ->
             val count = if (folder.id == TodoFolder.ID_TODAY) {
-                activeTopLevel.count {
-                    it.folderId == TodoFolder.ID_TODAY ||
-                        (it.startAtMillis != null && it.startAtMillis <= todayEnd)
-                }
+                todayActiveCount
             } else {
                 activeTopLevel.count { it.folderId == folder.id }
             }
@@ -574,21 +574,21 @@ fun TodoWorkspaceContent(
         else -> activeFolder?.name ?: tr("nav.todo", "待办")
     }
 
+    val itemsById = remember(allItems) { allItems.associateBy { it.id } }
+
     val topLevel = remember(selectedFolderId, allItems) {
-        val list = if (selectedFolderId == TodoFolder.ID_TODAY) {
+        if (selectedFolderId == TodoFolder.ID_TODAY) {
             val todayEnd = LocalDate.now()
                 .atTime(23, 59, 59)
                 .atZone(ZoneId.systemDefault())
                 .toInstant()
                 .toEpochMilli()
-            allItems.filter {
-                it.parentId == null &&
-                    (it.folderId == TodoFolder.ID_TODAY || (it.startAtMillis != null && it.startAtMillis <= todayEnd))
-            }
+            TodayTaskProjection.collectTodayItems(allItems, todayEnd)
         } else {
-            allItems.filter { it.folderId == selectedFolderId && it.parentId == null }
+            TimeConstraintValidator.sortByPriority(
+                allItems.filter { it.folderId == selectedFolderId && it.parentId == null }
+            )
         }
-        TimeConstraintValidator.sortByPriority(list)
     }
 
     val childrenByParent = remember(allItems) {
@@ -1003,19 +1003,26 @@ fun TodoWorkspaceContent(
                         ) {
                             items(activeItems, key = { it.id }) { item ->
                                 val children = childrenByParent[item.id].orEmpty()
+                                val rootItem = if (item.parentId != null) {
+                                    TodayTaskProjection.resolveRoot(item, itemsById)
+                                } else {
+                                    item
+                                }
                                 SwipeableIdeaCard(
                                     item = item,
                                     childCount = children.size,
                                     completedChildCount = children.count { it.status.isDoneOrAbandoned },
-                                    selected = item.id == selectedRootId,
+                                    selected = rootItem.id == selectedRootId,
                                     dimCompleted = selectedFolderId == TodoFolder.ID_TODAY,
                                     use24Hour = use24Hour,
+                                    parentBadgeLabel = if (item.parentId != null) rootItem.title else null,
+                                    accentColorHexOverride = if (item.parentId != null) rootItem.colorHex else null,
                                     onClick = {
-                                        onSelectRootId(item.id)
+                                        onSelectRootId(rootItem.id)
                                         timeError = null
                                     },
                                     onCompleteGreen = { toggleCompleteWithUndo(item) },
-                                    onRequestMove = { moveTargetItem = item },
+                                    onRequestMove = { moveTargetItem = rootItem },
                                     onRequestDelete = { deleteTargetId = item.id },
                                     onRequestDate = { quickDateItem = item },
                                 )
@@ -1050,19 +1057,26 @@ fun TodoWorkspaceContent(
                                 if (showCompletedSection) {
                                     items(doneItems, key = { it.id }) { item ->
                                         val children = childrenByParent[item.id].orEmpty()
+                                        val rootItem = if (item.parentId != null) {
+                                            TodayTaskProjection.resolveRoot(item, itemsById)
+                                        } else {
+                                            item
+                                        }
                                         SwipeableIdeaCard(
                                             item = item,
                                             childCount = children.size,
                                             completedChildCount = children.count { it.status.isDoneOrAbandoned },
-                                            selected = item.id == selectedRootId,
+                                            selected = rootItem.id == selectedRootId,
                                             dimCompleted = true,
                                             use24Hour = use24Hour,
+                                            parentBadgeLabel = if (item.parentId != null) rootItem.title else null,
+                                            accentColorHexOverride = if (item.parentId != null) rootItem.colorHex else null,
                                             onClick = {
-                                                onSelectRootId(item.id)
+                                                onSelectRootId(rootItem.id)
                                                 timeError = null
                                             },
                                             onCompleteGreen = { toggleCompleteWithUndo(item) },
-                                            onRequestMove = { moveTargetItem = item },
+                                            onRequestMove = { moveTargetItem = rootItem },
                                             onRequestDelete = { deleteTargetId = item.id },
                                             onRequestDate = { quickDateItem = item },
                                         )
