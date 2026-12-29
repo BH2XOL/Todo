@@ -299,7 +299,7 @@ private fun DayAgendaItemRow(
     onClick: () -> Unit,
 ) {
     val item = entry.item
-    val isDone = item.status == TaskStatus.COMPLETED
+    val isDone = !entry.isFutureRepeat && item.status == TaskStatus.COMPLETED
     val accent = if (entry.isOverdue && !isDone) {
         MaterialTheme.colorScheme.error
     } else {
@@ -327,6 +327,7 @@ private fun DayAgendaItemRow(
     }
 
     val subtitleParts = buildList {
+        if (entry.isFutureRepeat) add(tr("calendar.future_repeat", "之后的一次"))
         if (!entry.parentTitle.isNullOrBlank()) add(entry.parentTitle)
         else if (!folderName.isNullOrBlank()) add(folderName)
         if (!timeLabel.isNullOrBlank()) add(timeLabel)
@@ -338,7 +339,7 @@ private fun DayAgendaItemRow(
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isDone) 0.45f else 0.75f),
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isDone || entry.isFutureRepeat) 0.48f else 0.75f),
     ) {
         Row(
             modifier = Modifier
@@ -352,8 +353,19 @@ private fun DayAgendaItemRow(
                     .size(18.dp)
                     .clip(CircleShape)
                     .background(if (isDone) accent.copy(alpha = 0.22f) else Color.Transparent)
-                    .border(1.5.dp, accent.copy(alpha = if (isDone) 0.55f else 0.85f), CircleShape)
-                    .clickable(onClick = onToggleComplete),
+                    .border(
+                        width = 1.5.dp,
+                        color = accent.copy(alpha = when {
+                            entry.isFutureRepeat -> 0.42f
+                            isDone -> 0.55f
+                            else -> 0.85f
+                        }),
+                        shape = CircleShape,
+                    )
+                    .then(
+                        if (!entry.isFutureRepeat) Modifier.clickable(onClick = onToggleComplete)
+                        else Modifier
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 if (isDone) {

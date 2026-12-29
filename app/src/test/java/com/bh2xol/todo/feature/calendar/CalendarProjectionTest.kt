@@ -1,5 +1,6 @@
 package com.bh2xol.todo.feature.calendar
 
+import com.bh2xol.todo.core.model.RepeatRule
 import com.bh2xol.todo.core.model.TaskStatus
 import com.bh2xol.todo.core.model.TodoFolder
 import com.bh2xol.todo.core.model.TodoItem
@@ -774,5 +775,85 @@ class CalendarProjectionTest {
         assertTrue(visible1.isEmpty())
         assertEquals(1, merged1.size)
         assertEquals(4, merged1.first().blocks.size)
+    }
+
+    @Test
+    fun `repeating tasks project future occurrences across month, day agenda, and week timeline`() {
+        val dailyTask = TodoItem(
+            id = "rep_daily",
+            folderId = TodoFolder.ID_INBOX,
+            title = "每日背单词",
+            startAtMillis = millis(2026, 12, 21, 9, 0),
+            endAtMillis = millis(2026, 12, 21, 9, 30),
+            isRangeMode = true,
+            repeatRule = RepeatRule.DAILY,
+        )
+        val completedDaily = TodoItem(
+            id = "rep_done_today",
+            folderId = TodoFolder.ID_INBOX,
+            title = "每日吃维生素",
+            status = TaskStatus.COMPLETED,
+            completedAtMillis = millis(2026, 12, 21, 8, 30),
+            startAtMillis = millis(2026, 12, 21, 8, 0),
+            endAtMillis = millis(2026, 12, 21, 8, 15),
+            isRangeMode = true,
+            repeatRule = RepeatRule.DAILY,
+        )
+
+        // Month spans for Dec 21..Dec 27: 7 occurrences for dailyTask (1 base + 6 future)
+        val spans = CalendarProjection.parentSpansForRange(
+            rangeStart = LocalDate.of(2026, 12, 21),
+            rangeEnd = LocalDate.of(2026, 12, 27),
+            allItems = listOf(dailyTask, completedDaily),
+            zone = zone,
+            includeFutureRepeats = true,
+            showCompleted = false,
+        )
+        val dailySpans = spans.filter { it.item.id == "rep_daily" }
+        assertEquals(7, dailySpans.size)
+        assertEquals(1, dailySpans.count { !it.isFutureRepeat })
+        assertEquals(6, dailySpans.count { it.isFutureRepeat })
+
+        // Completed repeating task hides its completed Dec 21 base when showCompleted=false,
+        // but still projects future Dec 22..27 occurrences!
+        val doneFutureSpans = spans.filter { it.item.id == "rep_done_today" }
+        assertEquals(6, doneFutureSpans.size)
+        assertTrue(doneFutureSpans.all { it.isFutureRepeat })
+
+        // When includeFutureRepeats = false, only the base occurrence appears
+        val spansNoFuture = CalendarProjection.parentSpansForRange(
+            rangeStart = LocalDate.of(2026, 12, 21),
+            rangeEnd = LocalDate.of(2026, 12, 27),
+            allItems = listOf(dailyTask),
+            zone = zone,
+            includeFutureRepeats = false,
+            showCompleted = true,
+        )
+        assertEquals(1, spansNoFuture.size)
+
+        // Day agenda on Dec 23 lists both as future repeat occurrences
+        val agenda = CalendarProjection.buildDayAgenda(
+            date = LocalDate.of(2026, 12, 23),
+            allItems = listOf(dailyTask, completedDaily),
+            today = LocalDate.of(2026, 12, 21),
+            showCompleted = true,
+            zone = zone,
+            includeFutureRepeats = true,
+        )
+        assertEquals(2, agenda.scheduled.size)
+        assertTrue(agenda.scheduled.all { it.isFutureRepeat })
+
+        // Week timeline projects timed blocks for all 7 days of dailyTask
+        val days = (0 until 7).map { LocalDate.of(2026, 12, 21).plusDays(it.toLong()) }
+        val timeline = CalendarProjection.buildTimelineData(
+            days = days,
+            allItems = listOf(dailyTask),
+            zone = zone,
+            includeFutureRepeats = true,
+            showCompleted = true,
+        )
+        assertEquals(7, timeline.timedBlocks.size)
+        assertEquals(1, timeline.timedBlocks.count { !it.isFutureRepeat })
+        assertEquals(6, timeline.timedBlocks.count { it.isFutureRepeat })
     }
 }

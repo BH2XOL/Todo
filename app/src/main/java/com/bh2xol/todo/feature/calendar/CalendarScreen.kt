@@ -167,6 +167,7 @@ fun CalendarScreen(
 
     // NextTodo-aligned calendar display & filter states
     var showCompleted by remember { mutableStateOf(true) }
+    var showFutureRepeats by remember { mutableStateOf(true) }
     var showHeatmap by remember { mutableStateOf(true) }
     var selectedFolderIds by remember { mutableStateOf<Set<String>?>(null) }
     var showMonthTitles by remember(compact) { mutableStateOf(!compact) }
@@ -182,6 +183,13 @@ fun CalendarScreen(
     var inspectedItemId by remember { mutableStateOf<String?>(null) }
     var dismissedHolidayBanner by remember { mutableStateOf(false) }
 
+    val folderScopedItems = remember(allItems, selectedFolderIds) {
+        CalendarProjection.filterItems(
+            allItems = allItems,
+            showCompleted = true,
+            selectedFolderIds = selectedFolderIds,
+        )
+    }
     val filteredItems = remember(allItems, showCompleted, selectedFolderIds) {
         CalendarProjection.filterItems(
             allItems = allItems,
@@ -354,6 +362,7 @@ fun CalendarScreen(
                 isCompactPhone = compact,
                 showMonthTitles = showMonthTitles,
                 showCompleted = showCompleted,
+                showFutureRepeats = showFutureRepeats,
                 showHeatmap = showHeatmap,
                 folders = folders,
                 selectedFolderIds = selectedFolderIds,
@@ -390,6 +399,7 @@ fun CalendarScreen(
                 onSelectWeekSubMode = { weekSubMode = it },
                 onToggleMonthTitles = { showMonthTitles = !showMonthTitles },
                 onToggleShowCompleted = { showCompleted = !showCompleted },
+                onToggleShowFutureRepeats = { showFutureRepeats = !showFutureRepeats },
                 onToggleShowHeatmap = { showHeatmap = !showHeatmap },
                 onSelectFolderFilter = { folderId ->
                     selectedFolderIds = if (folderId == null) {
@@ -454,9 +464,10 @@ fun CalendarScreen(
                         val pageYear = anchorYear + (page - PAGER_ANCHOR)
                         YearBusyView(
                             year = pageYear,
-                            allItems = filteredItems,
+                            allItems = folderScopedItems,
                             completionCounts = completionCounts,
                             showHeatmap = showHeatmap,
+                            showFutureRepeats = showFutureRepeats,
                             firstDayOfWeek = firstDayOfWeek,
                             isCompactPhone = compact,
                             showHolidayBadges = showHolidayBadges,
@@ -485,10 +496,11 @@ fun CalendarScreen(
                         MonthParentBarsView(
                             month = pageMonth,
                             allItems = allItems,
-                            filteredItems = filteredItems,
+                            folderScopedItems = folderScopedItems,
                             folders = folders,
                             completionCounts = completionCounts,
                             showCompleted = showCompleted,
+                            showFutureRepeats = showFutureRepeats,
                             showHeatmap = showHeatmap,
                             showMonthTitles = showMonthTitles,
                             selectedFolderIds = selectedFolderIds,
@@ -526,7 +538,9 @@ fun CalendarScreen(
                         when (weekSubMode) {
                             WeekSubMode.SCHEDULE -> WeekScheduleView(
                                 weekStart = pageWeekStart,
-                                allItems = filteredItems,
+                                allItems = folderScopedItems,
+                                showCompleted = showCompleted,
+                                showFutureRepeats = showFutureRepeats,
                                 isCompactPhone = compact,
                                 phoneThreeDays = phoneWeekThreeDays,
                                 onTogglePhoneThreeDays = { phoneWeekThreeDays = !phoneWeekThreeDays },
@@ -629,17 +643,14 @@ fun CalendarScreen(
 
     val popupDate = dayAgendaPopupDate
     if (popupDate != null) {
-        val folderScopedItems = remember(allItems, selectedFolderIds) {
-            if (selectedFolderIds == null) allItems
-            else allItems.filter { it.folderId in selectedFolderIds!! }
-        }
-        val agenda = remember(popupDate, folderScopedItems, today, showCompleted, zone) {
+        val agenda = remember(popupDate, folderScopedItems, today, showCompleted, showFutureRepeats, zone) {
             CalendarProjection.buildDayAgenda(
                 date = popupDate,
                 allItems = folderScopedItems,
                 today = today,
                 showCompleted = showCompleted,
                 zone = zone,
+                includeFutureRepeats = showFutureRepeats,
             )
         }
         DayAgendaDialog(
@@ -667,6 +678,7 @@ private fun CalendarTopBar(
     isCompactPhone: Boolean,
     showMonthTitles: Boolean,
     showCompleted: Boolean,
+    showFutureRepeats: Boolean,
     showHeatmap: Boolean,
     folders: List<TodoFolder>,
     selectedFolderIds: Set<String>?,
@@ -682,6 +694,7 @@ private fun CalendarTopBar(
     onSelectWeekSubMode: (WeekSubMode) -> Unit,
     onToggleMonthTitles: () -> Unit,
     onToggleShowCompleted: () -> Unit,
+    onToggleShowFutureRepeats: () -> Unit,
     onToggleShowHeatmap: () -> Unit,
     onSelectFolderFilter: (String?) -> Unit,
     onToggleLunarCalendar: (Boolean) -> Unit,
@@ -775,6 +788,7 @@ private fun CalendarTopBar(
                     }
                     CalendarDisplayOptionsButton(
                         showCompleted = showCompleted,
+                        showFutureRepeats = showFutureRepeats,
                         showHeatmap = showHeatmap,
                         folders = folders,
                         selectedFolderIds = selectedFolderIds,
@@ -783,6 +797,7 @@ private fun CalendarTopBar(
                         hasCalendarPermission = hasCalendarPermission,
                         holidayBadgeCount = holidayBadgeCount,
                         onToggleShowCompleted = onToggleShowCompleted,
+                        onToggleShowFutureRepeats = onToggleShowFutureRepeats,
                         onToggleShowHeatmap = onToggleShowHeatmap,
                         onSelectFolderFilter = onSelectFolderFilter,
                         onToggleLunarCalendar = onToggleLunarCalendar,
@@ -856,6 +871,7 @@ private fun CalendarTopBar(
                 }
                 CalendarDisplayOptionsButton(
                     showCompleted = showCompleted,
+                    showFutureRepeats = showFutureRepeats,
                     showHeatmap = showHeatmap,
                     folders = folders,
                     selectedFolderIds = selectedFolderIds,
@@ -864,6 +880,7 @@ private fun CalendarTopBar(
                     hasCalendarPermission = hasCalendarPermission,
                     holidayBadgeCount = holidayBadgeCount,
                     onToggleShowCompleted = onToggleShowCompleted,
+                    onToggleShowFutureRepeats = onToggleShowFutureRepeats,
                     onToggleShowHeatmap = onToggleShowHeatmap,
                     onSelectFolderFilter = onSelectFolderFilter,
                     onToggleLunarCalendar = onToggleLunarCalendar,
@@ -917,6 +934,7 @@ private fun MonthTitleToggleButton(
 @Composable
 private fun CalendarDisplayOptionsButton(
     showCompleted: Boolean,
+    showFutureRepeats: Boolean,
     showHeatmap: Boolean,
     folders: List<TodoFolder>,
     selectedFolderIds: Set<String>?,
@@ -925,6 +943,7 @@ private fun CalendarDisplayOptionsButton(
     hasCalendarPermission: Boolean,
     holidayBadgeCount: Int,
     onToggleShowCompleted: () -> Unit,
+    onToggleShowFutureRepeats: () -> Unit,
     onToggleShowHeatmap: () -> Unit,
     onSelectFolderFilter: (String?) -> Unit,
     onToggleLunarCalendar: (Boolean) -> Unit,
@@ -933,7 +952,7 @@ private fun CalendarDisplayOptionsButton(
     onSyncSystemHolidays: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val hasActiveFilter = !showCompleted || !selectedFolderIds.isNullOrEmpty()
+    val hasActiveFilter = !showCompleted || !showFutureRepeats || !selectedFolderIds.isNullOrEmpty()
     val selectableFolders = remember(folders) {
         folders.filter { it.kind != com.bh2xol.todo.core.model.FolderKind.SUBSCRIBED_CALENDAR }
     }
@@ -982,6 +1001,15 @@ private fun CalendarDisplayOptionsButton(
                     null
                 },
                 onClick = onToggleShowCompleted,
+            )
+            DropdownMenuItem(
+                text = { Text(tr("calendar.opt_future_repeats", "显示重复事项之后的几次")) },
+                trailingIcon = if (showFutureRepeats) {
+                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                } else {
+                    null
+                },
+                onClick = onToggleShowFutureRepeats,
             )
             DropdownMenuItem(
                 text = { Text(tr("calendar.opt_heatmap", "显示完成热力图")) },
@@ -1556,6 +1584,7 @@ private fun YearBusyView(
     allItems: List<TodoItem>,
     completionCounts: Map<LocalDate, Int>,
     showHeatmap: Boolean,
+    showFutureRepeats: Boolean,
     firstDayOfWeek: DayOfWeek,
     isCompactPhone: Boolean,
     showHolidayBadges: Boolean,
@@ -1564,7 +1593,9 @@ private fun YearBusyView(
     onSelectDate: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val busyDates = remember(year, allItems) { CalendarProjection.busyDatesForYear(year, allItems) }
+    val busyDates = remember(year, allItems, showFutureRepeats) {
+        CalendarProjection.busyDatesForYear(year, allItems, includeFutureRepeats = showFutureRepeats)
+    }
     val yearCompletedTotal = remember(year, completionCounts) {
         completionCounts.entries.sumOf { (d, count) -> if (d.year == year) count else 0 }
     }
@@ -1821,10 +1852,11 @@ private fun MiniYearMonthGrid(
 private fun MonthParentBarsView(
     month: YearMonth,
     allItems: List<TodoItem>,
-    filteredItems: List<TodoItem>,
+    folderScopedItems: List<TodoItem>,
     folders: List<TodoFolder>,
     completionCounts: Map<LocalDate, Int>,
     showCompleted: Boolean,
+    showFutureRepeats: Boolean,
     showHeatmap: Boolean,
     showMonthTitles: Boolean,
     selectedFolderIds: Set<String>?,
@@ -1848,8 +1880,15 @@ private fun MonthParentBarsView(
     }
     val gridFirst = weeks.first().first()
     val gridLast = weeks.last().last()
-    val spans = remember(gridFirst, gridLast, filteredItems, zone) {
-        CalendarProjection.parentSpansForRange(gridFirst, gridLast, filteredItems, zone)
+    val spans = remember(gridFirst, gridLast, folderScopedItems, showFutureRepeats, showCompleted, zone) {
+        CalendarProjection.parentSpansForRange(
+            rangeStart = gridFirst,
+            rangeEnd = gridLast,
+            allItems = folderScopedItems,
+            zone = zone,
+            includeFutureRepeats = showFutureRepeats,
+            showCompleted = showCompleted,
+        )
     }
     val activeDay = selectedMonthDay ?: if (YearMonth.from(today) == month) today else month.atDay(1)
     val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
@@ -2080,18 +2119,24 @@ private fun MonthParentBarsView(
                                                     rowHeightPx = weekRowHeightPx,
                                                     zone = zone,
                                                     height = 20.dp,
-                                                    isDashed = false,
+                                                    isDashed = slot.span.isFutureRepeat,
+                                                    allowResize = !slot.span.isFutureRepeat,
+                                                    allowDrag = !slot.span.isFutureRepeat,
                                                     onInspect = { onInspectItem(slot.span.item) },
                                                     modifier = Modifier.weight(spanCols.toFloat()),
                                                 ) {
                                                     Text(
                                                         text = slot.span.item.title,
-                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        color = if (slot.span.isFutureRepeat) {
+                                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurface
+                                                        },
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.Medium,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
-                                                        textDecoration = if (slot.span.item.status == TaskStatus.COMPLETED) {
+                                                        textDecoration = if (!slot.span.isFutureRepeat && slot.span.item.status == TaskStatus.COMPLETED) {
                                                             TextDecoration.LineThrough
                                                         } else {
                                                             TextDecoration.None
@@ -2146,36 +2191,33 @@ private fun MonthParentBarsView(
             }
         } else {
             // Mode B: NextTodo Compact Heatmap + Dots Month Grid + Bottom Selected-Day Agenda
-            val folderScopedItems = remember(allItems, selectedFolderIds) {
-                if (selectedFolderIds == null) allItems
-                else allItems.filter { it.folderId in selectedFolderIds }
-            }
-            val dayDotsMap = remember(gridFirst, gridLast, filteredItems, today, zone) {
+            val dayDotsMap = remember(gridFirst, gridLast, folderScopedItems, showCompleted, showFutureRepeats, today, zone) {
                 val map = HashMap<LocalDate, MutableList<Pair<Long, Boolean>>>()
-                filteredItems.filter { it.startAtMillis != null }.forEach { item ->
-                    val s = java.time.Instant.ofEpochMilli(item.startAtMillis!!).atZone(zone).toLocalDate()
-                    val e = java.time.Instant.ofEpochMilli(item.endAtMillis ?: item.startAtMillis).atZone(zone).toLocalDate()
-                        .let { if (it.isBefore(s)) s else it }
-                    val isOverdue = item.status == TaskStatus.ACTIVE && e.isBefore(today)
-                    var cur = if (s.isBefore(gridFirst)) gridFirst else s
-                    val last = if (e.isAfter(gridLast)) gridLast else e
-                    while (!cur.isAfter(last)) {
-                        val list = map.getOrPut(cur) { mutableListOf() }
-                        if (list.size < 3) {
-                            list.add(item.colorHex to isOverdue)
+                folderScopedItems.filter { it.startAtMillis != null }.forEach { item ->
+                    CalendarProjection.repeatOccurrencesInRange(item, gridFirst, gridLast, showFutureRepeats, zone).forEach { occ ->
+                        if (!occ.isFutureRepeat && !showCompleted && item.status == TaskStatus.COMPLETED) return@forEach
+                        val isOverdue = !occ.isFutureRepeat && item.status == TaskStatus.ACTIVE && occ.endDate.isBefore(today)
+                        var cur = if (occ.startDate.isBefore(gridFirst)) gridFirst else occ.startDate
+                        val last = if (occ.endDate.isAfter(gridLast)) gridLast else occ.endDate
+                        while (!cur.isAfter(last)) {
+                            val list = map.getOrPut(cur) { mutableListOf() }
+                            if (list.size < 3) {
+                                list.add(item.colorHex to isOverdue)
+                            }
+                            cur = cur.plusDays(1)
                         }
-                        cur = cur.plusDays(1)
                     }
                 }
                 map
             }
-            val selectedAgenda = remember(activeDay, folderScopedItems, today, showCompleted, zone) {
+            val selectedAgenda = remember(activeDay, folderScopedItems, today, showCompleted, showFutureRepeats, zone) {
                 CalendarProjection.buildDayAgenda(
                     date = activeDay,
                     allItems = folderScopedItems,
                     today = today,
                     showCompleted = showCompleted,
                     zone = zone,
+                    includeFutureRepeats = showFutureRepeats,
                 )
             }
 
@@ -2634,6 +2676,8 @@ private fun WeekDaysHeaderRow(
 private fun WeekScheduleView(
     weekStart: LocalDate,
     allItems: List<TodoItem>,
+    showCompleted: Boolean,
+    showFutureRepeats: Boolean,
     isCompactPhone: Boolean,
     phoneThreeDays: Boolean,
     onTogglePhoneThreeDays: () -> Unit,
@@ -2648,8 +2692,14 @@ private fun WeekScheduleView(
     modifier: Modifier = Modifier,
 ) {
     val days = remember(weekStart) { (0 until 7).map { weekStart.plusDays(it.toLong()) } }
-    val timeline = remember(days, allItems, zone) {
-        CalendarProjection.buildTimelineData(days, allItems, zone)
+    val timeline = remember(days, allItems, showFutureRepeats, showCompleted, zone) {
+        CalendarProjection.buildTimelineData(
+            days = days,
+            allItems = allItems,
+            zone = zone,
+            includeFutureRepeats = showFutureRepeats,
+            showCompleted = showCompleted,
+        )
     }
     val blocks = timeline.timedBlocks
     val today = remember { LocalDate.now() }
@@ -2845,21 +2895,25 @@ private fun WeekScheduleView(
                                             dayColWidthPx = stripColWidthPx,
                                             zone = zone,
                                             height = laneHeight,
-                                            isDashed = entry.isUntimed,
-                                            allowResize = !entry.isUntimed,
-                                            allowDrag = !entry.isUntimed,
+                                            isDashed = entry.isUntimed || entry.isFutureRepeat,
+                                            allowResize = !entry.isUntimed && !entry.isFutureRepeat,
+                                            allowDrag = !entry.isUntimed && !entry.isFutureRepeat,
                                             ghostSubtitle = entry.parentTitle,
                                             onInspect = { onInspectItem(entry.item) },
                                             modifier = Modifier.weight(spanCols.toFloat()),
                                         ) {
                                             Text(
                                                 text = entry.item.title,
-                                                color = MaterialTheme.colorScheme.onSurface,
+                                                color = if (entry.isFutureRepeat) {
+                                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                },
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Medium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
-                                                textDecoration = if (entry.item.status == TaskStatus.COMPLETED) {
+                                                textDecoration = if (!entry.isFutureRepeat && entry.item.status == TaskStatus.COMPLETED) {
                                                     TextDecoration.LineThrough
                                                 } else {
                                                     TextDecoration.None
@@ -3290,9 +3344,9 @@ private fun DraggableTimedBlock(
         spec = CalendarDragSpec(
             item = block.childItem,
             axis = CalendarDragAxis.TIMED,
-            allowMove = block.childItem.startAtMillis != null,
-            allowResizeStart = block.childItem.startAtMillis != null && !block.continuesFromPrevDay,
-            allowResizeEnd = block.childItem.startAtMillis != null && !block.continuesToNextDay,
+            allowMove = !block.isFutureRepeat && block.childItem.startAtMillis != null,
+            allowResizeStart = !block.isFutureRepeat && block.childItem.startAtMillis != null && !block.continuesFromPrevDay,
+            allowResizeEnd = !block.isFutureRepeat && block.childItem.startAtMillis != null && !block.continuesToNextDay,
             colWidthPx = dayColWidthPx,
             rowHeightPx = hourHeightPx,
             minExtentPx = hourHeightPx * 15f / 60f,
@@ -3305,6 +3359,13 @@ private fun DraggableTimedBlock(
         edgeHotZone = if (isCompactBlock) 6.dp else TIMED_EDGE_HOT_ZONE,
         onTap = onInspect,
     )
+
+    val isDoneVisually = !block.isFutureRepeat && block.childItem.status == TaskStatus.COMPLETED
+    val titleColor = if (block.isFutureRepeat) {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
 
     Box(
         modifier = Modifier
@@ -3320,8 +3381,8 @@ private fun DraggableTimedBlock(
             )
             .graphicsLayer { alpha = if (faded) 0.3f else 1f }
             .clip(shape)
-            .background(accent.copy(alpha = 0.16f))
-            .border(0.8.dp, accent.copy(alpha = 0.52f), shape),
+            .background(accent.copy(alpha = if (block.isFutureRepeat) 0.08f else 0.16f))
+            .border(0.8.dp, accent.copy(alpha = if (block.isFutureRepeat) 0.36f else 0.52f), shape),
     ) {
         if (isCompactBlock) {
             Box(
@@ -3338,10 +3399,10 @@ private fun DraggableTimedBlock(
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                     fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    textDecoration = if (block.childItem.status == TaskStatus.COMPLETED) {
+                    textDecoration = if (isDoneVisually) {
                         TextDecoration.LineThrough
                     } else {
                         TextDecoration.None
@@ -3369,10 +3430,10 @@ private fun DraggableTimedBlock(
                         fontSize = 10.5.sp,
                         lineHeight = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = titleColor,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        textDecoration = if (block.childItem.status == TaskStatus.COMPLETED) {
+                        textDecoration = if (isDoneVisually) {
                             TextDecoration.LineThrough
                         } else {
                             TextDecoration.None
@@ -3384,10 +3445,10 @@ private fun DraggableTimedBlock(
                         fontSize = 10.sp,
                         lineHeight = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = titleColor,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        textDecoration = if (block.childItem.status == TaskStatus.COMPLETED) {
+                        textDecoration = if (isDoneVisually) {
                             TextDecoration.LineThrough
                         } else {
                             TextDecoration.None
@@ -3396,8 +3457,8 @@ private fun DraggableTimedBlock(
                 }
             }
 
-            // Visible bottom grip hinting the resize hot zone (only on taller final segments)
-            if (!block.continuesToNextDay) {
+            // Visible bottom grip hinting the resize hot zone (only on taller final segments of real tasks)
+            if (!block.continuesToNextDay && !block.isFutureRepeat) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)

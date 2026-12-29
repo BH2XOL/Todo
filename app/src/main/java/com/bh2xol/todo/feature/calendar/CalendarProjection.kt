@@ -1,5 +1,6 @@
 package com.bh2xol.todo.feature.calendar
 
+import com.bh2xol.todo.core.model.RepeatRule
 import com.bh2xol.todo.core.model.TaskStatus
 import com.bh2xol.todo.core.model.TodoItem
 import java.time.DayOfWeek
@@ -28,6 +29,7 @@ data class MonthParentSpan(
     val colorHex: Long,
     val rawStartDate: LocalDate = startDate,
     val rawEndDate: LocalDate = endDate,
+    val isFutureRepeat: Boolean = false,
 )
 
 data class MonthWeekSpanSlot(
@@ -47,6 +49,7 @@ data class DayAgendaEntry(
     val endDate: LocalDate?,
     val isMultiDay: Boolean,
     val isOverdue: Boolean,
+    val isFutureRepeat: Boolean = false,
 )
 
 data class NextTodoDayAgenda(
@@ -88,6 +91,7 @@ data class WeekChildBlock(
     val columnIndex: Int = 0,
     val columnCount: Int = 1,
     val parentTitle: String? = null,
+    val isFutureRepeat: Boolean = false,
 )
 
 data class WeekStripEntry(
@@ -103,6 +107,7 @@ data class WeekStripEntry(
     val isUntimed: Boolean,
     val laneIndex: Int = 0,
     val laneCount: Int = 1,
+    val isFutureRepeat: Boolean = false,
 )
 
 data class WeekScheduleData(
@@ -174,7 +179,12 @@ data class DaySchedule(
  */
 object CalendarProjection {
 
-    fun busyDatesForYear(year: Int, allItems: List<TodoItem>, zone: ZoneId = ZoneId.systemDefault()): Set<LocalDate> {
+    fun busyDatesForYear(
+        year: Int,
+        allItems: List<TodoItem>,
+        zone: ZoneId = ZoneId.systemDefault(),
+        includeFutureRepeats: Boolean = true,
+    ): Set<LocalDate> {
         val yearStart = LocalDate.of(year, 1, 1)
         val yearEnd = LocalDate.of(year, 12, 31)
         val parents = allItems.filter {
@@ -183,16 +193,13 @@ object CalendarProjection {
         val busy = HashSet<LocalDate>()
 
         parents.forEach { parent ->
-            val s = Instant.ofEpochMilli(parent.startAtMillis!!).atZone(zone).toLocalDate()
-            val e = (parent.endAtMillis ?: parent.startAtMillis).let {
-                Instant.ofEpochMilli(it).atZone(zone).toLocalDate()
-            }.let { if (it.isBefore(s)) s else it }
-
-            var cur = if (s.isBefore(yearStart)) yearStart else s
-            val last = if (e.isAfter(yearEnd)) yearEnd else e
-            while (!cur.isAfter(last)) {
-                busy.add(cur)
-                cur = cur.plusDays(1)
+            repeatOccurrencesInRange(parent, yearStart, yearEnd, includeFutureRepeats, zone).forEach { occ ->
+                var cur = maxDate(occ.startDate, yearStart)
+                val last = minDate(occ.endDate, yearEnd)
+                while (!cur.isAfter(last)) {
+                    busy.add(cur)
+                    cur = cur.plusDays(1)
+                }
             }
         }
         return busy
@@ -663,47 +670,45 @@ object CalendarProjection {
 
     /**
      * Parent task spans clipped to an arbitrary visible date range [rangeStart..rangeEnd]
-     * (including leading/trailing dates in a month grid).
+     * (including leading/trailing dates in a month grid) with optional future repeat expansion.
      */
     fun parentSpansForRange(
         rangeStart: LocalDate,
         rangeEnd: LocalDate,
         allItems: List<TodoItem>,
         zone: ZoneId = ZoneId.systemDefault(),
+        includeFutureRepeats: Boolean = true,
+        showCompleted: Boolean = true,
     ): List<MonthParentSpan> {
-        return allItems
+        val result = mutableListOf<MonthParentSpan>()
+        allItems
             .filter { it.status != TaskStatus.ABANDONED && it.parentId == null && it.startAtMillis != null }
-            .mapNotNull { parent ->
-                val sZdt = Instant.ofEpochMilli(parent.startAtMillis!!).atZone(zone)
-                val eZdt = Instant.ofEpochMilli(parent.endAtMillis ?: parent.startAtMillis).atZone(zone)
-                val rawStart = sZdt.toLocalDate()
-                val rawEndBase = eZdt.toLocalDate().let { if (it.isBefore(rawStart)) rawStart else it }
-                // NextTodo rule: a cross-day span ending at exact 00:00 ends on the previous day visually
-                val rawEnd = if (rawEndBase.isAfter(rawStart) && eZdt.toLocalTime().toMinuteOfDay() == 0) {
-                    rawEndBase.minusDays(1)
-                } else {
-                    rawEndBase
-                }
-                if (rawEnd.isBefore(rangeStart) || rawStart.isAfter(rangeEnd)) {
-                    null
-                } else {
-                    MonthParentSpan(
-                        item = parent,
-                        startDate = maxDate(rawStart, rangeStart),
-                        endDate = minDate(rawEnd, rangeEnd),
-                        colorHex = parent.colorHex,
-                        rawStartDate = rawStart,
-                        rawEndDate = rawEnd,
+            .forEach { parent ->
+                repeatOccurrencesInRange(parent, rangeStart, rangeEnd, includeFutureRepeats, zone).forEach { occ ->
+                    if (!occ.isFutureRepeat && !showCompleted && parent.status == TaskStatus.COMPLETED) {
+                        return@forEach
+                    }
+                    result.add(
+                        MonthParentSpan(
+                            item = parent,
+                            startDate = maxDate(occ.startDate, rangeStart),
+                            endDate = minDate(occ.endDate, rangeEnd),
+                            colorHex = parent.colorHex,
+                            rawStartDate = occ.startDate,
+                            rawEndDate = occ.endDate,
+                            isFutureRepeat = occ.isFutureRepeat,
+                        )
                     )
                 }
             }
-            .sortedWith(
-                compareBy<MonthParentSpan> { it.item.status.isDoneOrAbandoned }
-                    .thenBy { it.startDate }
-                    .thenByDescending { it.endDate }
-                    .thenBy { it.item.sortOrder }
-                    .thenBy { it.item.id }
-            )
+        return result.sortedWith(
+            compareBy<MonthParentSpan> { !it.isFutureRepeat && it.item.status.isDoneOrAbandoned }
+                .thenBy { it.isFutureRepeat }
+                .thenBy { it.startDate }
+                .thenByDescending { it.endDate }
+                .thenBy { it.item.sortOrder }
+                .thenBy { it.item.id }
+        )
     }
 
     /**
@@ -750,7 +755,7 @@ object CalendarProjection {
     /**
      * NextTodo-style selected-day agenda:
      * - Overdue: only when date == today; incomplete items whose endDate < today.
-     * - Scheduled: incomplete items covering [date].
+     * - Scheduled: incomplete items covering [date], plus future repeat occurrences falling on [date].
      * - Completed: completed items covering [date] OR completed on [date] (deduped).
      */
     fun buildDayAgenda(
@@ -759,6 +764,7 @@ object CalendarProjection {
         today: LocalDate,
         showCompleted: Boolean = true,
         zone: ZoneId = ZoneId.systemDefault(),
+        includeFutureRepeats: Boolean = true,
     ): NextTodoDayAgenda {
         val byId = allItems.associateBy { it.id }
         val activeItems = allItems.filter { it.status != TaskStatus.ABANDONED }
@@ -794,40 +800,36 @@ object CalendarProjection {
             emptyList()
         }
 
-        val scheduled = activeItems
-            .filter { it.status == TaskStatus.ACTIVE && it.startAtMillis != null }
-            .mapNotNull { item ->
-                val sZdt = Instant.ofEpochMilli(item.startAtMillis!!).atZone(zone)
-                val eZdt = Instant.ofEpochMilli(item.endAtMillis ?: item.startAtMillis).atZone(zone)
-                val sDate = sZdt.toLocalDate()
-                val eDateRaw = eZdt.toLocalDate().let { if (it.isBefore(sDate)) sDate else it }
-                val eDate = if (eDateRaw.isAfter(sDate) && eZdt.toLocalTime().toMinuteOfDay() == 0) {
-                    eDateRaw.minusDays(1)
-                } else {
-                    eDateRaw
-                }
-                if (date.isBefore(sDate) || date.isAfter(eDate)) {
-                    null
-                } else {
+        val scheduled = mutableListOf<DayAgendaEntry>()
+        activeItems
+            .filter { it.startAtMillis != null }
+            .forEach { item ->
+                val occurrences = repeatOccurrencesInRange(item, date, date, includeFutureRepeats, zone)
+                occurrences.forEach { occ ->
+                    if (!occ.isFutureRepeat && item.status != TaskStatus.ACTIVE) return@forEach
                     val root = resolveRootParent(item, byId)
-                    DayAgendaEntry(
-                        item = item,
-                        parentTitle = if (item.parentId != null) root?.title else null,
-                        colorHex = root?.colorHex ?: item.colorHex,
-                        startDate = sDate,
-                        endDate = eDate,
-                        isMultiDay = eDate.isAfter(sDate),
-                        isOverdue = eDate.isBefore(today),
+                    scheduled.add(
+                        DayAgendaEntry(
+                            item = item,
+                            parentTitle = if (item.parentId != null) root?.title else null,
+                            colorHex = root?.colorHex ?: item.colorHex,
+                            startDate = occ.startDate,
+                            endDate = occ.endDate,
+                            isMultiDay = occ.endDate.isAfter(occ.startDate),
+                            isOverdue = !occ.isFutureRepeat && occ.endDate.isBefore(today),
+                            isFutureRepeat = occ.isFutureRepeat,
+                        )
                     )
                 }
             }
-            .sortedWith(
-                compareByDescending<DayAgendaEntry> { it.isMultiDay }
-                    .thenBy { it.item.startAtMillis ?: Long.MAX_VALUE }
-                    .thenByDescending { it.item.priority.rank }
-                    .thenBy { it.item.sortOrder }
-                    .thenBy { it.item.id }
-            )
+        scheduled.sortWith(
+            compareBy<DayAgendaEntry> { it.isFutureRepeat }
+                .thenByDescending { it.isMultiDay }
+                .thenBy { it.item.startAtMillis ?: Long.MAX_VALUE }
+                .thenByDescending { it.item.priority.rank }
+                .thenBy { it.item.sortOrder }
+                .thenBy { it.item.id }
+        )
 
         val completed = if (showCompleted) {
             val seen = HashSet<String>()
@@ -880,13 +882,17 @@ object CalendarProjection {
 
     /**
      * NextTodo-style Timeline projection for an arbitrary contiguous list of [days] (e.g. 3-day or 7-day):
-     * - Top fixed All-Day strip: tasks >= 24h, all-day tasks (00:00..00:00), or untimed subtasks of timed parents.
+     * - Top fixed All-Day strip: tasks >= 24h, all-day tasks (00:00..00:00 or non-range 00:00..23:59),
+     *   or untimed subtasks of timed parents.
      * - Bottom 24h timed grid: single-day timed tasks and < 24h cross-day tasks (split across their two days).
+     * - Expands repeating tasks into future occurrences when [includeFutureRepeats] is true.
      */
     fun buildTimelineData(
         days: List<LocalDate>,
         allItems: List<TodoItem>,
         zone: ZoneId = ZoneId.systemDefault(),
+        includeFutureRepeats: Boolean = true,
+        showCompleted: Boolean = true,
     ): TimelineWeekData {
         if (days.isEmpty()) {
             return TimelineWeekData(emptyList(), emptyList(), 0, emptyList())
@@ -912,71 +918,73 @@ object CalendarProjection {
 
             val startMillis = item.startAtMillis
             if (startMillis != null) {
-                val endMillis = (item.endAtMillis ?: startMillis).coerceAtLeast(startMillis)
-                val sZdt = Instant.ofEpochMilli(startMillis).atZone(zone)
-                val eZdt = Instant.ofEpochMilli(endMillis).atZone(zone)
-                val sDate = sZdt.toLocalDate()
-                val eDateRaw = eZdt.toLocalDate().let { if (it.isBefore(sDate)) sDate else it }
-                val effectiveEndDate = if (eDateRaw.isAfter(sDate) && eZdt.toLocalTime().toMinuteOfDay() == 0) {
-                    eDateRaw.minusDays(1)
-                } else {
-                    eDateRaw
-                }
-                if (effectiveEndDate.isBefore(rangeStart) || sDate.isAfter(rangeEnd)) return@forEach
+                repeatOccurrencesInRange(item, rangeStart, rangeEnd, includeFutureRepeats, zone).forEach { occ ->
+                    if (!occ.isFutureRepeat && !showCompleted && item.status == TaskStatus.COMPLETED) {
+                        return@forEach
+                    }
+                    val sZdt = Instant.ofEpochMilli(occ.startMillis).atZone(zone)
+                    val eZdt = Instant.ofEpochMilli(occ.endMillis).atZone(zone)
+                    val sDate = occ.startDate
+                    val effectiveEndDate = occ.endDate
+                    val eDateRaw = eZdt.toLocalDate().let { if (it.isBefore(sDate)) sDate else it }
+                    val durationMs = (occ.endMillis - occ.startMillis).coerceAtLeast(0L)
+                    val sMin = sZdt.toLocalTime().toMinuteOfDay()
+                    val eMin = eZdt.toLocalTime().toMinuteOfDay()
+                    val isMidnightAllDay = sMin == 0 && eMin == 0 && (durationMs == 0L || effectiveEndDate.isAfter(sDate))
+                    val isNonRangeFullDay = !item.isRangeMode && sMin == 0 && eMin == 23 * 60 + 59 && effectiveEndDate == sDate
+                    val goesToAllDay = durationMs >= twentyFourHoursMs || isMidnightAllDay || isNonRangeFullDay
 
-                val durationMs = endMillis - startMillis
-                val isMidnightAllDay = sZdt.toLocalTime().toMinuteOfDay() == 0 &&
-                    eZdt.toLocalTime().toMinuteOfDay() == 0 &&
-                    (durationMs == 0L || effectiveEndDate.isAfter(sDate))
-                val goesToAllDay = durationMs >= twentyFourHoursMs || isMidnightAllDay
-
-                if (goesToAllDay) {
-                    rawAllDay.add(
-                        WeekStripEntry(
-                            item = item,
-                            parentId = rootParentId,
-                            parentTitle = parentTitle,
-                            rootColorHex = rootColor,
-                            startDate = maxDate(sDate, rangeStart),
-                            endDate = minDate(effectiveEndDate, rangeEnd),
-                            continuesFromPrevWeek = sDate.isBefore(rangeStart),
-                            continuesToNextWeek = effectiveEndDate.isAfter(rangeEnd),
-                            isCrossDay = effectiveEndDate.isAfter(sDate),
-                            isUntimed = isMidnightAllDay && durationMs == 0L,
-                        )
-                    )
-                } else {
-                    var cur = maxDate(sDate, rangeStart)
-                    val last = minDate(effectiveEndDate, rangeEnd)
-                    while (!cur.isAfter(last)) {
-                        val startMin = if (cur == sDate) sZdt.toLocalTime().toMinuteOfDay() else 0
-                        val endMinRaw = if (cur == effectiveEndDate && eDateRaw == effectiveEndDate) {
-                            eZdt.toLocalTime().toMinuteOfDay()
-                        } else {
-                            24 * 60
-                        }
-                        val endMin = if (endMinRaw > startMin) {
-                            endMinRaw.coerceAtMost(24 * 60)
-                        } else {
-                            (startMin + 15).coerceAtMost(24 * 60)
-                        }
-                        rawTimed.add(
-                            WeekChildBlock(
-                                childItem = item,
+                    if (goesToAllDay) {
+                        rawAllDay.add(
+                            WeekStripEntry(
+                                item = item,
                                 parentId = rootParentId,
-                                date = cur,
-                                colorHex = rootColor,
-                                startMinuteOfDay = startMin,
-                                endMinuteOfDay = endMin,
-                                continuesFromPrevDay = cur.isAfter(sDate),
-                                continuesToNextDay = cur.isBefore(effectiveEndDate),
                                 parentTitle = parentTitle,
+                                rootColorHex = rootColor,
+                                startDate = maxDate(sDate, rangeStart),
+                                endDate = minDate(effectiveEndDate, rangeEnd),
+                                continuesFromPrevWeek = sDate.isBefore(rangeStart),
+                                continuesToNextWeek = effectiveEndDate.isAfter(rangeEnd),
+                                isCrossDay = effectiveEndDate.isAfter(sDate),
+                                isUntimed = (isMidnightAllDay && durationMs == 0L) || isNonRangeFullDay,
+                                isFutureRepeat = occ.isFutureRepeat,
                             )
                         )
-                        cur = cur.plusDays(1)
+                    } else {
+                        var cur = maxDate(sDate, rangeStart)
+                        val last = minDate(effectiveEndDate, rangeEnd)
+                        while (!cur.isAfter(last)) {
+                            val startMin = if (cur == sDate) sMin else 0
+                            val endMinRaw = if (cur == effectiveEndDate && eDateRaw == effectiveEndDate) {
+                                eMin
+                            } else {
+                                24 * 60
+                            }
+                            val endMin = if (endMinRaw > startMin) {
+                                endMinRaw.coerceAtMost(24 * 60)
+                            } else {
+                                (startMin + 15).coerceAtMost(24 * 60)
+                            }
+                            rawTimed.add(
+                                WeekChildBlock(
+                                    childItem = item,
+                                    parentId = rootParentId,
+                                    date = cur,
+                                    colorHex = rootColor,
+                                    startMinuteOfDay = startMin,
+                                    endMinuteOfDay = endMin,
+                                    continuesFromPrevDay = cur.isAfter(sDate),
+                                    continuesToNextDay = cur.isBefore(effectiveEndDate),
+                                    parentTitle = parentTitle,
+                                    isFutureRepeat = occ.isFutureRepeat,
+                                )
+                            )
+                            cur = cur.plusDays(1)
+                        }
                     }
                 }
             } else if (item.parentId != null) {
+                if (!showCompleted && item.status == TaskStatus.COMPLETED) return@forEach
                 if (rootParent != null && rootParent.status != TaskStatus.ABANDONED) {
                     val parentRange = dateRangeInWeek(rootParent, rangeStart, rangeEnd, zone) ?: return@forEach
                     rawAllDay.add(
@@ -1219,6 +1227,104 @@ object CalendarProjection {
 
     private fun resolveRootColor(item: TodoItem, byId: Map<String, TodoItem>): Long =
         resolveRootParent(item, byId)?.colorHex ?: item.colorHex
+
+    internal data class ProjectedOccurrence(
+        val startMillis: Long,
+        val endMillis: Long,
+        val startDate: LocalDate,
+        val endDate: LocalDate,
+        val isFutureRepeat: Boolean,
+    )
+
+    /**
+     * Expands an item into its base occurrence plus future repeat occurrences intersecting [rangeStart..rangeEnd].
+     */
+    internal fun repeatOccurrencesInRange(
+        item: TodoItem,
+        rangeStart: LocalDate,
+        rangeEnd: LocalDate,
+        includeFutureRepeats: Boolean,
+        zone: ZoneId,
+    ): List<ProjectedOccurrence> {
+        val baseStartMillis = item.startAtMillis ?: return emptyList()
+        val baseEndMillis = (item.endAtMillis ?: baseStartMillis).coerceAtLeast(baseStartMillis)
+        val durationMs = baseEndMillis - baseStartMillis
+        val baseStartZdt = Instant.ofEpochMilli(baseStartMillis).atZone(zone)
+        val baseEndZdt = Instant.ofEpochMilli(baseEndMillis).atZone(zone)
+        val baseStartDate = baseStartZdt.toLocalDate()
+        val baseEndDate = effectiveEndDate(baseStartDate, baseEndZdt)
+
+        val result = mutableListOf<ProjectedOccurrence>()
+        if (!baseEndDate.isBefore(rangeStart) && !baseStartDate.isAfter(rangeEnd)) {
+            result.add(
+                ProjectedOccurrence(
+                    startMillis = baseStartMillis,
+                    endMillis = baseEndMillis,
+                    startDate = baseStartDate,
+                    endDate = baseEndDate,
+                    isFutureRepeat = false,
+                )
+            )
+        }
+
+        if (!includeFutureRepeats || item.repeatRule == RepeatRule.NONE) {
+            return result
+        }
+
+        val initialStep = if (baseEndDate.isBefore(rangeStart)) {
+            val rawStep = when (item.repeatRule) {
+                RepeatRule.DAILY -> ChronoUnit.DAYS.between(baseEndDate, rangeStart)
+                RepeatRule.WEEKLY -> ChronoUnit.DAYS.between(baseEndDate, rangeStart) / 7L
+                RepeatRule.MONTHLY -> ChronoUnit.MONTHS.between(YearMonth.from(baseEndDate), YearMonth.from(rangeStart))
+                RepeatRule.YEARLY -> (rangeStart.year - baseEndDate.year).toLong()
+                RepeatRule.NONE -> 1L
+            }
+            (rawStep - 1L).coerceAtLeast(1L)
+        } else {
+            1L
+        }
+
+        var step = initialStep
+        var emitted = 0
+        while (emitted < 400) {
+            val occStartZdt = when (item.repeatRule) {
+                RepeatRule.DAILY -> baseStartZdt.plusDays(step)
+                RepeatRule.WEEKLY -> baseStartZdt.plusWeeks(step)
+                RepeatRule.MONTHLY -> baseStartZdt.plusMonths(step)
+                RepeatRule.YEARLY -> baseStartZdt.plusYears(step)
+                RepeatRule.NONE -> break
+            }
+            val occStartDate = occStartZdt.toLocalDate()
+            if (occStartDate.isAfter(rangeEnd)) break
+            val occStartMillis = occStartZdt.toInstant().toEpochMilli()
+            val occEndMillis = occStartMillis + durationMs
+            val occEndZdt = Instant.ofEpochMilli(occEndMillis).atZone(zone)
+            val occEndDate = effectiveEndDate(occStartDate, occEndZdt)
+            if (!occEndDate.isBefore(rangeStart)) {
+                result.add(
+                    ProjectedOccurrence(
+                        startMillis = occStartMillis,
+                        endMillis = occEndMillis,
+                        startDate = occStartDate,
+                        endDate = occEndDate,
+                        isFutureRepeat = true,
+                    )
+                )
+                emitted++
+            }
+            step++
+        }
+        return result
+    }
+
+    private fun effectiveEndDate(startDate: LocalDate, endZdt: java.time.ZonedDateTime): LocalDate {
+        val rawEnd = endZdt.toLocalDate().let { if (it.isBefore(startDate)) startDate else it }
+        return if (rawEnd.isAfter(startDate) && endZdt.toLocalTime().toMinuteOfDay() == 0) {
+            rawEnd.minusDays(1)
+        } else {
+            rawEnd
+        }
+    }
 
     private fun LocalTime.toMinuteOfDay(): Int = hour * 60 + minute
     private fun maxDate(a: LocalDate, b: LocalDate): LocalDate = if (a.isAfter(b)) a else b
