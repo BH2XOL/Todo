@@ -1,5 +1,7 @@
 package com.bh2xol.todo.feature.calendar
 
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -109,6 +112,8 @@ import kotlin.math.abs
 
 private const val PAGER_PAGE_COUNT = 20_000
 private const val PAGER_ANCHOR = PAGER_PAGE_COUNT / 2
+private const val NEXTTODO_TURN_DURATION_MS = 220
+private val NextTodoCalendarEasing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1.0f)
 private val BAR_EDGE_HOT_ZONE = 22.dp
 private val TIMED_EDGE_HOT_ZONE = 14.dp
 
@@ -245,8 +250,14 @@ fun CalendarScreen(
         val delta = abs(targetPage - yearPagerState.currentPage)
         currentYear = target
         scope.launch {
-            if (delta <= 2) yearPagerState.animateScrollToPage(targetPage)
-            else yearPagerState.scrollToPage(targetPage)
+            if (delta <= 2) {
+                yearPagerState.animateScrollToPage(
+                    page = targetPage,
+                    animationSpec = tween(durationMillis = NEXTTODO_TURN_DURATION_MS, easing = NextTodoCalendarEasing),
+                )
+            } else {
+                yearPagerState.scrollToPage(targetPage)
+            }
         }
     }
 
@@ -257,8 +268,14 @@ fun CalendarScreen(
         selectedMonthDay = selectDay ?: if (YearMonth.from(today) == target) today else target.atDay(1)
         currentMonth = target
         scope.launch {
-            if (delta <= 2) monthPagerState.animateScrollToPage(targetPage)
-            else monthPagerState.scrollToPage(targetPage)
+            if (delta <= 2) {
+                monthPagerState.animateScrollToPage(
+                    page = targetPage,
+                    animationSpec = tween(durationMillis = NEXTTODO_TURN_DURATION_MS, easing = NextTodoCalendarEasing),
+                )
+            } else {
+                monthPagerState.scrollToPage(targetPage)
+            }
         }
     }
 
@@ -269,8 +286,14 @@ fun CalendarScreen(
         val delta = abs(targetPage - weekPagerState.currentPage)
         currentWeekStart = targetStart
         scope.launch {
-            if (delta <= 2) weekPagerState.animateScrollToPage(targetPage)
-            else weekPagerState.scrollToPage(targetPage)
+            if (delta <= 2) {
+                weekPagerState.animateScrollToPage(
+                    page = targetPage,
+                    animationSpec = tween(durationMillis = NEXTTODO_TURN_DURATION_MS, easing = NextTodoCalendarEasing),
+                )
+            } else {
+                weekPagerState.scrollToPage(targetPage)
+            }
         }
     }
 
@@ -458,6 +481,11 @@ fun CalendarScreen(
                     HorizontalPager(
                         state = yearPagerState,
                         userScrollEnabled = !dragController.pagerLocked,
+                        flingBehavior = PagerDefaults.flingBehavior(
+                            state = yearPagerState,
+                            snapPositionalThreshold = 0.25f,
+                            snapAnimationSpec = tween(durationMillis = NEXTTODO_TURN_DURATION_MS, easing = NextTodoCalendarEasing),
+                        ),
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         key = { it },
                     ) { page ->
@@ -480,7 +508,13 @@ fun CalendarScreen(
                                 mode = CalendarMode.MONTH
                                 jumpToMonth(YearMonth.from(date), selectDay = date)
                             },
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val offset = ((yearPagerState.currentPage - page) + yearPagerState.currentPageOffsetFraction)
+                                        .coerceIn(-1f, 1f)
+                                    alpha = 1f - abs(offset) * 0.20f
+                                },
                         )
                     }
                 }
@@ -489,6 +523,11 @@ fun CalendarScreen(
                     HorizontalPager(
                         state = monthPagerState,
                         userScrollEnabled = !dragController.pagerLocked,
+                        flingBehavior = PagerDefaults.flingBehavior(
+                            state = monthPagerState,
+                            snapPositionalThreshold = 0.25f,
+                            snapAnimationSpec = tween(durationMillis = NEXTTODO_TURN_DURATION_MS, easing = NextTodoCalendarEasing),
+                        ),
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         key = { it },
                     ) { page ->
@@ -522,7 +561,13 @@ fun CalendarScreen(
                             onToggleComplete = { item -> saveItemWithConflictToast(item.toggleComplete()) },
                             onQuickAddForDate = { day -> openQuickAdd(day) },
                             onInspectItem = { item -> inspectedItemId = item.id },
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val offset = ((monthPagerState.currentPage - page) + monthPagerState.currentPageOffsetFraction)
+                                        .coerceIn(-1f, 1f)
+                                    alpha = 1f - abs(offset) * 0.20f
+                                },
                         )
                     }
                 }
@@ -531,10 +576,22 @@ fun CalendarScreen(
                     HorizontalPager(
                         state = weekPagerState,
                         userScrollEnabled = !dragController.pagerLocked && !compact,
+                        flingBehavior = PagerDefaults.flingBehavior(
+                            state = weekPagerState,
+                            snapPositionalThreshold = 0.25f,
+                            snapAnimationSpec = tween(durationMillis = NEXTTODO_TURN_DURATION_MS, easing = NextTodoCalendarEasing),
+                        ),
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         key = { it },
                     ) { page ->
                         val pageWeekStart = anchorWeekStart.plusWeeks((page - PAGER_ANCHOR).toLong())
+                        val weekPageMod = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val offset = ((weekPagerState.currentPage - page) + weekPagerState.currentPageOffsetFraction)
+                                    .coerceIn(-1f, 1f)
+                                alpha = 1f - abs(offset) * 0.20f
+                            }
                         when (weekSubMode) {
                             WeekSubMode.SCHEDULE -> WeekScheduleView(
                                 weekStart = pageWeekStart,
@@ -554,7 +611,7 @@ fun CalendarScreen(
                                     openQuickAdd(date = date, startTime = startTime, endTime = endTime)
                                 },
                                 onInspectItem = { item -> inspectedItemId = item.id },
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = weekPageMod,
                             )
 
                             WeekSubMode.TASKS -> WeekTasksSwimlaneView(
@@ -565,7 +622,7 @@ fun CalendarScreen(
                                 showHolidayBadges = showHolidayBadges,
                                 holidayBadges = holidayBadges,
                                 onInspectItem = { item -> inspectedItemId = item.id },
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = weekPageMod,
                             )
                         }
                     }

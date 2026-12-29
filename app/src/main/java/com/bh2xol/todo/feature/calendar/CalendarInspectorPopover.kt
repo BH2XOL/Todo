@@ -1092,22 +1092,51 @@ private fun InspectorBody(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(
-                    onClick = { deleteWithUndo(current, closeInspector = true) },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Text(
-                        text = tr("action.delete_task", "删除任务"),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+                    TextButton(
+                        onClick = { deleteWithUndo(current, closeInspector = true) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = tr("action.delete_task", "删除"),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            val copied = repository.duplicateSubtree(
+                                rootId = current.id,
+                                titleTransform = { "${it} 副本" },
+                            )
+                            if (copied != null) {
+                                onItemsChanged()
+                                onSelectItem(copied.id)
+                                if (snackbarHostState != null) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("已复制「${current.title}」")
+                                    }
+                                }
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = tr("todo.create_copy", "复制一份"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
                 }
                 TextButton(
                     onClick = { onOpenFullDetail(current) },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = tr("calendar.open_full_detail", "打开完整详情 →"),
+                        text = tr("calendar.open_full_detail", "完整详情 →"),
                         color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
