@@ -327,9 +327,30 @@ object CalendarProjection {
         val weekEnd = weekStart.plusDays(6)
         val byId = allItems.associateBy { it.id }
         val activeItems = allItems.filter { it.status != TaskStatus.ABANDONED }
-        val hasChildrenIds = activeItems.mapNotNull { it.parentId }.toSet()
+        val byParent = activeItems.filter { it.parentId != null }.groupBy { it.parentId!! }
+        val hasChildrenIds = byParent.keys
+
+        fun hasScheduledDescendant(itemId: String, visited: MutableSet<String> = HashSet()): Boolean {
+            if (!visited.add(itemId)) return false
+            val children = byParent[itemId].orEmpty()
+            for (c in children) {
+                if (c.startAtMillis != null) return true
+                if (hasScheduledDescendant(c.id, visited)) return true
+            }
+            return false
+        }
+
+        // Plan A (leaf delegation):
+        // - Root tasks with children are shown in the top horizontal parent strip.
+        // - Mid-level containers (child/grandchild...) that have scheduled descendants delegate to
+        //   those descendants so intermediate levels never overlap side-by-side in the 24h grid.
         val displayItems = activeItems.filter { item ->
-            item.parentId != null || item.id !in hasChildrenIds
+            val isRootWithChildren = item.parentId == null && item.id in hasChildrenIds
+            if (isRootWithChildren) {
+                false
+            } else {
+                !hasScheduledDescendant(item.id)
+            }
         }
 
         val rawStrip = mutableListOf<WeekStripEntry>()
@@ -440,10 +461,24 @@ object CalendarProjection {
         val weekEnd = weekStart.plusDays(6)
         val byId = allItems.associateBy { it.id }
         val activeItems = allItems.filter { it.status != TaskStatus.ABANDONED }
+        val byParent = activeItems.filter { it.parentId != null }.groupBy { it.parentId!! }
+
+        fun hasScheduledDescendant(itemId: String, visited: MutableSet<String> = HashSet()): Boolean {
+            if (!visited.add(itemId)) return false
+            val children = byParent[itemId].orEmpty()
+            for (c in children) {
+                if (c.startAtMillis != null) return true
+                if (hasScheduledDescendant(c.id, visited)) return true
+            }
+            return false
+        }
 
         val roots = activeItems.filter { it.parentId == null }
         val descendantsByRoot = HashMap<String, MutableList<TodoItem>>()
         activeItems.filter { it.parentId != null }.forEach { child ->
+            // Plan A (leaf delegation): if a mid-level subtask has scheduled descendants,
+            // delegate to those descendants so parent & child bars never appear side-by-side.
+            if (hasScheduledDescendant(child.id)) return@forEach
             val root = resolveRootParent(child, byId)
             if (root != null && root.status != TaskStatus.ABANDONED) {
                 descendantsByRoot.getOrPut(root.id) { mutableListOf() }.add(child)
@@ -972,9 +1007,30 @@ object CalendarProjection {
         val rangeEnd = days.last()
         val byId = allItems.associateBy { it.id }
         val activeItems = allItems.filter { it.status != TaskStatus.ABANDONED }
-        val hasChildrenIds = activeItems.mapNotNull { it.parentId }.toSet()
+        val byParent = activeItems.filter { it.parentId != null }.groupBy { it.parentId!! }
+        val hasChildrenIds = byParent.keys
+
+        fun hasScheduledDescendant(itemId: String, visited: MutableSet<String> = HashSet()): Boolean {
+            if (!visited.add(itemId)) return false
+            val children = byParent[itemId].orEmpty()
+            for (c in children) {
+                if (c.startAtMillis != null) return true
+                if (hasScheduledDescendant(c.id, visited)) return true
+            }
+            return false
+        }
+
+        // Plan A (leaf delegation):
+        // - Root tasks with children are shown in the top horizontal parent strip.
+        // - Mid-level containers (child/grandchild...) that have scheduled descendants delegate to
+        //   those descendants so intermediate levels never overlap side-by-side in the 24h grid.
         val displayItems = activeItems.filter { item ->
-            item.parentId != null || item.id !in hasChildrenIds
+            val isRootWithChildren = item.parentId == null && item.id in hasChildrenIds
+            if (isRootWithChildren) {
+                false
+            } else {
+                !hasScheduledDescendant(item.id)
+            }
         }
 
         val rawAllDay = mutableListOf<WeekStripEntry>()

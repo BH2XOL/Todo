@@ -483,17 +483,17 @@ class CalendarProjectionTest {
 
         assertEquals(listOf("p1", "p_solo"), lanes.map { it.parentId })
         val p1Lane = lanes[0]
-        assertEquals(2, p1Lane.laneCount)
+        // Plan A leaf delegation: barA has scheduled grandchild B, so B replaces A (no side-by-side overlap!)
         val byId = p1Lane.bars.associateBy { it.childItem.id }
-        assertEquals(setOf("a", "b", "c"), byId.keys)
+        assertEquals(setOf("b", "c"), byId.keys)
         // Grandchild resolves to root parent
         assertEquals("p1", byId.getValue("b").parentId)
         assertEquals("主线项目", byId.getValue("b").parentTitle)
         assertEquals(0xFF006A6A, byId.getValue("b").rootColorHex)
-        // A (12..14) lane 0, B (13..15) overlaps -> lane 1, C (15..16) adjacent to A -> reuses lane 0
-        assertEquals(0, byId.getValue("a").laneIndex)
-        assertEquals(1, byId.getValue("b").laneIndex)
-        assertEquals(0, byId.getValue("c").laneIndex)
+        // B (13..15) and C (15..16) overlap on day 15 -> 2 lanes
+        assertEquals(2, p1Lane.laneCount)
+        assertEquals(0, byId.getValue("b").laneIndex)
+        assertEquals(1, byId.getValue("c").laneIndex)
 
         // Standalone root task still produces a 1-lane swimlane row
         val soloLane = lanes[1]
@@ -930,5 +930,52 @@ class CalendarProjectionTest {
         assertEquals(LocalDate.of(2026, 12, 21), timeline.allDayEntries.first().startDate)
         assertEquals(LocalDate.of(2026, 12, 25), timeline.allDayEntries.first().endDate)
         assertEquals(listOf("c_timed"), timeline.timedBlocks.map { it.childItem.id })
+    }
+
+    @Test
+    fun `buildTimelineData delegates through intermediate layers to leaf tasks across 4 levels`() {
+        val days = (0 until 7).map { LocalDate.of(2026, 12, 21).plusDays(it.toLong()) }
+        val root = TodoItem(
+            id = "l1_root",
+            folderId = TodoFolder.ID_INBOX,
+            title = "模拟电子",
+            startAtMillis = millis(2026, 12, 21, 8, 0),
+            endAtMillis = millis(2026, 12, 27, 20, 0),
+        )
+        val chapter = TodoItem(
+            id = "l2_ch",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "l1_root",
+            title = "电子器件",
+            startAtMillis = millis(2026, 12, 22, 9, 0),
+            endAtMillis = millis(2026, 12, 22, 18, 0),
+        )
+        val section = TodoItem(
+            id = "l3_sec",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "l2_ch",
+            title = "PN结",
+            startAtMillis = millis(2026, 12, 22, 14, 0),
+            endAtMillis = millis(2026, 12, 22, 16, 0),
+        )
+        val leaf4 = TodoItem(
+            id = "l4_leaf",
+            folderId = TodoFolder.ID_INBOX,
+            parentId = "l3_sec",
+            title = "看视频记笔记",
+            startAtMillis = millis(2026, 12, 22, 14, 0),
+            endAtMillis = millis(2026, 12, 22, 15, 0),
+        )
+
+        val timeline = CalendarProjection.buildTimelineData(
+            days = days,
+            allItems = listOf(root, chapter, section, leaf4),
+            zone = zone,
+        )
+
+        // Top strip has ONLY the root project; 24h grid has ONLY the 4th-level leaf (no intermediate overlap!)
+        assertEquals(listOf("l1_root"), timeline.allDayEntries.map { it.item.id })
+        assertEquals(listOf("l4_leaf"), timeline.timedBlocks.map { it.childItem.id })
+        assertEquals("模拟电子 › 电子器件 › PN结", timeline.timedBlocks.first().parentTitle)
     }
 }
