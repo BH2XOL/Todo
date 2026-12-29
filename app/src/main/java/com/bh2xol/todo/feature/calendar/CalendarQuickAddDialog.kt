@@ -55,6 +55,7 @@ import com.bh2xol.todo.feature.rail.PriorityFlagIcon
 import com.bh2xol.todo.feature.todo.DetailedDatePickerDialog
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.util.UUID
 
@@ -73,6 +74,9 @@ fun CalendarQuickAddDialog(
     repository: TodoRepository,
     onDismiss: () -> Unit,
     onCreated: (TodoItem) -> Unit,
+    initialStartTime: LocalTime? = null,
+    initialEndTime: LocalTime? = null,
+    initialIsRangeMode: Boolean = false,
 ) {
     val zone = ZoneId.systemDefault()
     val selectableFolders = remember(folders) {
@@ -87,13 +91,17 @@ fun CalendarQuickAddDialog(
     var title by remember { mutableStateOf("") }
     var selectedFolderId by remember(defaultFolderId) { mutableStateOf(defaultFolderId) }
     var priority by remember { mutableStateOf(Priority.NONE) }
-    var startAtMillis by remember(initialDate) {
-        mutableStateOf<Long?>(initialDate.atTime(9, 0).atZone(zone).toInstant().toEpochMilli())
+    var startAtMillis by remember(initialDate, initialStartTime) {
+        val st = initialStartTime ?: LocalTime.of(9, 0)
+        mutableStateOf<Long?>(initialDate.atTime(st).atZone(zone).toInstant().toEpochMilli())
     }
-    var endAtMillis by remember(initialDate) {
-        mutableStateOf<Long?>(initialDate.atTime(10, 0).atZone(zone).toInstant().toEpochMilli())
+    var endAtMillis by remember(initialDate, initialStartTime, initialEndTime) {
+        val et = initialEndTime ?: initialStartTime?.plusMinutes(30) ?: LocalTime.of(10, 0)
+        mutableStateOf<Long?>(initialDate.atTime(et).atZone(zone).toInstant().toEpochMilli())
     }
-    var isRangeMode by remember { mutableStateOf(false) }
+    var isRangeMode by remember(initialDate, initialStartTime, initialIsRangeMode) {
+        mutableStateOf(initialIsRangeMode || (initialStartTime != null && initialEndTime != null))
+    }
     var reminderAtMillis by remember { mutableStateOf<Long?>(null) }
     var repeatRule by remember { mutableStateOf(RepeatRule.NONE) }
     var tags by remember { mutableStateOf<List<String>>(emptyList()) }
