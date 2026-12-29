@@ -74,6 +74,7 @@ data class TodoFolder(
         const val ID_TODAY = "today"
         const val ID_INBOX = "inbox"
         const val ID_SUBSCRIBED_CALENDAR = "subscribed_calendar"
+        const val ID_TRASH = "__trash__"
     }
 }
 

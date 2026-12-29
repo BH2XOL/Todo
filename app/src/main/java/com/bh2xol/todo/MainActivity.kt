@@ -123,7 +123,7 @@ import com.bh2xol.todo.feature.settings.ImportKind
 import com.bh2xol.todo.feature.settings.SettingsScreen
 import com.bh2xol.todo.feature.todo.TodoDirectoryPane
 import com.bh2xol.todo.feature.todo.TodoWorkspaceContent
-import com.bh2xol.todo.feature.todo.TrashDialog
+import com.bh2xol.todo.feature.todo.TrashScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -177,7 +177,6 @@ fun TodoRootApp() {
     var habitLogs by remember { mutableStateOf<List<HabitLog>>(emptyList()) }
     var countdowns by remember { mutableStateOf<List<CountdownItem>>(emptyList()) }
     var trashedEntries by remember { mutableStateOf<List<TrashedTaskEntry>>(emptyList()) }
-    var showTrashDialog by remember { mutableStateOf(false) }
 
     // Configuration-change-safe navigation state
     var selectedModuleName by rememberSaveable { mutableStateOf(NavModule.TODO.name) }
@@ -630,7 +629,64 @@ fun TodoRootApp() {
                         val moduleBody: @Composable (Modifier) -> Unit = { bodyMod ->
                         when (selectedModule) {
                             NavModule.TODO -> {
-                                TodoWorkspaceContent(
+                                if (selectedFolderId == TodoFolder.ID_TRASH) {
+                                    TrashScreen(
+                                        entries = trashedEntries,
+                                        use24Hour = use24Hour,
+                                        isCompactPhone = !isWidePad,
+                                        onRestore = { entry ->
+                                            scope.launch {
+                                                val ok = withContext(Dispatchers.IO) {
+                                                    repository.restoreFromTrash(entry.rootDeletedId)
+                                                }
+                                                if (ok) {
+                                                    dataVersion++
+                                                    snackbarHostState.showSnackbar("已恢复「${entry.item.title}」")
+                                                }
+                                            }
+                                        },
+                                        onRestoreMany = { targets ->
+                                            scope.launch {
+                                                val restored = withContext(Dispatchers.IO) {
+                                                    targets.count { repository.restoreFromTrash(it.rootDeletedId) }
+                                                }
+                                                if (restored > 0) {
+                                                    dataVersion++
+                                                    snackbarHostState.showSnackbar("已恢复 $restored 项任务")
+                                                }
+                                            }
+                                        },
+                                        onPermanentDelete = { entry ->
+                                            scope.launch {
+                                                withContext(Dispatchers.IO) {
+                                                    repository.permanentlyDeleteFromTrash(entry.rootDeletedId)
+                                                }
+                                                dataVersion++
+                                                snackbarHostState.showSnackbar("已彻底删除「${entry.item.title}」")
+                                            }
+                                        },
+                                        onPermanentDeleteMany = { targets ->
+                                            scope.launch {
+                                                withContext(Dispatchers.IO) {
+                                                    targets.forEach { repository.permanentlyDeleteFromTrash(it.rootDeletedId) }
+                                                }
+                                                dataVersion++
+                                                snackbarHostState.showSnackbar("已彻底删除 ${targets.size} 项任务")
+                                            }
+                                        },
+                                        onEmptyTrash = {
+                                            scope.launch {
+                                                withContext(Dispatchers.IO) {
+                                                    repository.emptyTrash()
+                                                }
+                                                dataVersion++
+                                                snackbarHostState.showSnackbar("已清空垃圾桶")
+                                            }
+                                        },
+                                        modifier = bodyMod,
+                                    )
+                                } else {
+                                    TodoWorkspaceContent(
                                     repository = repository,
                                     selectedFolderId = selectedFolderId,
                                     selectedRootId = selectedTodoRootId,
@@ -666,6 +722,7 @@ fun TodoRootApp() {
                                     onOpenAttachment = { entry -> openAttachment(entry) },
                                     modifier = bodyMod,
                                 )
+                                }
                             }
                             NavModule.CALENDAR -> CalendarScreen(
                                 allItems = allItems,
@@ -967,7 +1024,10 @@ fun TodoRootApp() {
                                             selectedFolderId = selectedFolderId,
                                             dayOfMonth = dayOfMonth,
                                             trashedCount = trashedEntries.size,
-                                            onOpenTrash = { showTrashDialog = true },
+                                            onOpenTrash = {
+                                                selectedFolderId = TodoFolder.ID_TRASH
+                                                selectedTodoRootId = null
+                                            },
                                             onSelectFolder = {
                                                 selectedFolderId = it
                                                 selectedTodoRootId = null
@@ -1086,8 +1146,9 @@ fun TodoRootApp() {
                                                     dayOfMonth = dayOfMonth,
                                                     trashedCount = trashedEntries.size,
                                                     onOpenTrash = {
+                                                        selectedFolderId = TodoFolder.ID_TRASH
+                                                        selectedTodoRootId = null
                                                         scope.launch { drawerState.close() }
-                                                        showTrashDialog = true
                                                     },
                                                     onSelectFolder = {
                                                         selectedFolderId = it
@@ -1175,42 +1236,6 @@ fun TodoRootApp() {
                             containerColor = MaterialTheme.colorScheme.inverseSurface,
                             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                             actionColor = MaterialTheme.colorScheme.inversePrimary,
-                        )
-                    }
-                    if (showTrashDialog) {
-                        TrashDialog(
-                            entries = trashedEntries,
-                            use24Hour = use24Hour,
-                            onRestore = { entry ->
-                                scope.launch {
-                                    val ok = withContext(Dispatchers.IO) {
-                                        repository.restoreFromTrash(entry.rootDeletedId)
-                                    }
-                                    if (ok) {
-                                        dataVersion++
-                                        snackbarHostState.showSnackbar("已恢复「${entry.item.title}」")
-                                    }
-                                }
-                            },
-                            onPermanentDelete = { entry ->
-                                scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        repository.permanentlyDeleteFromTrash(entry.rootDeletedId)
-                                    }
-                                    dataVersion++
-                                    snackbarHostState.showSnackbar("已彻底删除「${entry.item.title}」")
-                                }
-                            },
-                            onEmptyTrash = {
-                                scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        repository.emptyTrash()
-                                    }
-                                    dataVersion++
-                                    snackbarHostState.showSnackbar("已清空垃圾桶")
-                                }
-                            },
-                            onDismiss = { showTrashDialog = false },
                         )
                     }
                     }

@@ -235,11 +235,16 @@ fun TodoDirectoryPane(
 
                 if (onOpenTrash != null) {
                     item(key = "section_trash") {
+                        val trashSelected = selectedFolderId == TodoFolder.ID_TRASH
                         Spacer(Modifier.height(AppSpacing.md))
                         Surface(
                             onClick = onOpenTrash,
                             shape = RoundedCornerShape(12.dp),
-                            color = Color.Transparent,
+                            color = if (trashSelected) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                            } else {
+                                Color.Transparent
+                            },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -252,13 +257,22 @@ fun TodoDirectoryPane(
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = tr("todo.trash", "垃圾桶"),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (trashSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = tr("todo.trash", "垃圾桶"),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (trashSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (trashSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     modifier = Modifier.weight(1f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -267,7 +281,11 @@ fun TodoDirectoryPane(
                                     Text(
                                         text = trashedCount.toString(),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                        color = if (trashSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                        },
                                     )
                                 }
                             }
